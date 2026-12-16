@@ -234,7 +234,8 @@ export function groundAt(x, z) {
   }
   const r = nearestRoad(x, z, ROAD_HALF + 2)
   if (r && r.d < ROAD_HALF + 1.6) return { y: r.y + (r.d < ROAD_HALF ? 0.3 : 0.24), paved: true }
-  return { y: Math.max(terrainAt(x, z), WATER - 0.6), paved: false }
+  const h = terrainAt(x, z)
+  return { y: Math.max(h, WATER - 0.6), paved: false, wet: h < WATER - 0.2 }
 }
 
 // --- Routing (6 towns, so Floyd–Warshall is plenty) ----------------------------
@@ -365,10 +366,10 @@ export function buildWorld(scene) {
   terrain.receiveShadow = true
   scene.add(terrain)
 
-  // Lake.
-  const water = new THREE.Mesh(new THREE.CircleGeometry(LAKE.r + 160, 72).rotateX(-Math.PI / 2),
+  // Water: the lake plus every low inlet and pond, so the 3D world matches the map.
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2),
     new THREE.MeshStandardMaterial({ color: "#2c5262", roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.92 }))
-  water.position.set(LAKE.x, WATER, LAKE.z)
+  water.position.set(0, WATER, 0)
   water.receiveShadow = true
   scene.add(water)
 
@@ -518,11 +519,13 @@ export function buildWorld(scene) {
     yard.position.set(Y.cx, t.y + 0.3, Y.cz); yard.rotation.y = -Y.angle; yard.receiveShadow = true
     scene.add(yard)
     const B = t.bay
-    const bayLines = new THREE.Mesh(new THREE.PlaneGeometry(B.hu * 2, B.hv * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
-      map: canvasTex(64, 128, (g, w, h) => { g.strokeStyle = "#ffd23d"; g.lineWidth = 5; g.strokeRect(3, 3, w - 6, h - 6) }),
-      transparent: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-    }))
-    bayLines.material.map.rotation = Math.PI / 2; bayLines.material.map.center.set(0.5, 0.5)
+    // Lit paint (not self-lit), with a faint glow at night so the bay stays findable.
+    const bayTex = canvasTex(64, 128, (g, w, h) => { g.strokeStyle = "#ffd23d"; g.lineWidth = 5; g.strokeRect(3, 3, w - 6, h - 6) })
+    bayTex.rotation = Math.PI / 2; bayTex.center.set(0.5, 0.5)
+    const bayMat = new THREE.MeshStandardMaterial({ map: bayTex, emissiveMap: bayTex, emissive: "#ffffff", emissiveIntensity: 0, roughness: 0.8,
+      transparent: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+    night.push([bayMat, 0.1])
+    const bayLines = new THREE.Mesh(new THREE.PlaneGeometry(B.hu * 2, B.hv * 2).rotateX(-Math.PI / 2), bayMat)
     bayLines.position.set(B.cx, t.y + 0.31, B.cz); bayLines.rotation.y = -B.angle
     scene.add(bayLines)
     const W = t.warehouse

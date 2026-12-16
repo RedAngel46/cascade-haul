@@ -48,9 +48,10 @@ let s = await H(() => ({ mode: __haul.state.mode, ctx: __haul.context() }))
 assert.equal(s.mode, "drive")
 assert.deepEqual(errors.filter((e) => !/GPU stall/.test(e)), [], "no errors after starting")
 assert.ok(s.ctx.inYard, "new career starts in the depot yard")
+assert.match(await page.textContent("#clock"), /^Day 1 · 08:0\d$/, "HUD clock shows the day and time")
 
 await page.keyboard.press("KeyE")
-await shot("3-jobs", 800)
+await shot("3-jobs", 2500)
 assert.equal(await H(() => __haul.state.mode), "jobs")
 await page.keyboard.press("Digit1")
 s = await H(() => ({ job: __haul.state.job && { to: __haul.state.job.to, pay: __haul.state.job.pay }, trailer: !!__haul.truck.trailer, money: __haul.state.money }))
@@ -76,6 +77,7 @@ await H(() => {
   Object.assign(t, { x: p.x, z: p.z, heading: hd, speed: 18 })
   t.trailer.heading = hd; t.trailer.x = p.x - Math.sin(hd) * 12; t.trailer.z = p.z - Math.cos(hd) * 12
   h.drive(1.5, { throttle: 1 })
+  h.state.snapCam = true
 })
 await shot("5-highway", 2500)
 await page.keyboard.press("KeyC")
@@ -93,13 +95,15 @@ assert.ok(s.canDeliver, "trailer parked in the destination bay can deliver")
 await shot("9-bay", 2500)
 const before = await H(() => __haul.state.money)
 await page.keyboard.press("KeyE")
-await shot("10-delivered", 1200)
+await shot("10-delivered", 2500)
 s = await H(() => ({ money: __haul.state.money, job: __haul.state.job, deliveries: __haul.state.deliveries, trailer: !!__haul.truck.trailer }))
 assert.ok(s.money > before && !s.job && !s.trailer && s.deliveries === 1, "delivery pays and frees the truck")
 
-// Night.
+// Dusk and night.
+await H(() => { __haul.state.minutes = 17 * 60 + 30; __haul.drive(0.1, {}) })
+await shot("11-dusk", 3000)
 await H(() => { __haul.state.minutes = 22 * 60 + 30; const h = __haul; h.drive(0.1, {}) })
-await shot("11-night", 3000)
+await shot("12-night", 3000)
 
 // Traffic is moving.
 const tr = await H(() => __haul.traffic.cars.map((c) => [c.x, c.z]))

@@ -160,7 +160,7 @@ export function createHud(world) {
     if (state.showMap) drawBigMap(t, gps, state.job ? state.job.to : null)
     $("bigmap").classList.toggle("show", state.showMap)
     $("money").textContent = money(state.money)
-    $("clock").textContent = `Day ${state.day} · ${clock(state.minutes)}`
+    $("clock").textContent = `Day ${Math.floor(state.minutes / 1440) + 1} · ${clock(state.minutes)}`
     const j = state.job
     $("job").innerHTML = j
       ? `<div class="label">Delivering</div><b>${j.cargo.name}</b> → ${TOWNS[j.to].name}<br><span>${gps ? (gps.dist / 1000).toFixed(1) : "–"} km left · due ${clock(j.due)}${state.minutes > j.due ? ' <em class="late">late</em>' : ""}</span>` +

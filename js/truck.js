@@ -38,7 +38,7 @@ export function attachTrailer(t, cargo) {
 export function hullPoints(t) {
   const pts = []
   const fx = Math.sin(t.heading), fz = Math.cos(t.heading)
-  for (const [f, s] of [[7.1, 1.2], [7.1, -1.2], [3.5, 1.25], [3.5, -1.25], [-1.6, 1.2], [-1.6, -1.2]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
+  for (const [f, s] of [[7.45, 1.2], [7.45, -1.2], [3.5, 1.25], [3.5, -1.25], [-1.6, 1.2], [-1.6, -1.2]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t), gx = Math.sin(tr.heading), gz = Math.cos(tr.heading)
     for (const [f, s] of [[0.9, 1.25], [0.9, -1.25], [-7, 1.3], [-7, -1.3], [-15.2, 1.3], [-15.2, -1.3]]) pts.push([h.x + gx * f + gz * s, h.z + gz * f - gx * s])
@@ -78,6 +78,7 @@ export function stepTruck(t, input, dt, blockedAt) {
   accel -= 9.81 * slope * 0.55
   let decel = 0.1 + 0.00042 * v * v + (throttle === 0 ? 0.3 : 0)
   if (!t.paved) decel += 0.8 + av * 0.05
+  if (front.wet || rear.wet) decel += 3 + av * 0.3
   if (brake) decel += 6.2 / Math.sqrt(mass)
   if (input.handbrake) decel += 7
   let nv = v + accel * dt
@@ -163,7 +164,7 @@ const MAT = {
   dark: std("#1d1f22", 0.7),
   rubber: std("#151515", 0.9),
   rim: std("#b9bec2", 0.3, 0.8),
-  glass: new THREE.MeshStandardMaterial({ color: "#0d1418", roughness: 0.05, metalness: 0.5, transparent: true, opacity: 0.55 }),
+  glass: new THREE.MeshStandardMaterial({ color: "#0d1418", roughness: 0.05, metalness: 0.5, transparent: true, opacity: 0.3 }),
   interior: std("#3a3936", 0.85),
   seat: std("#5a4a3c", 0.9),
   head: new THREE.MeshStandardMaterial({ color: "#fffbe8", emissive: "#fff6d8", emissiveIntensity: 0.2 }),
@@ -205,28 +206,28 @@ function wheel(parent, x, z, spinners) {
 /** Tractor model. Origin: ground under the middle of the drive axles; +z forward. */
 export function createTruckView(color = "#8e1b1b") {
   const g = new THREE.Group()
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.32, metalness: 0.45 })
+  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.25 })
   const spinners = [], steer = []
   box(g, 1.0, 0.28, 8.6, MAT.dark, 0, 0.95, 2.4)
-  box(g, 2.5, 0.42, 0.32, MAT.chrome, 0, 0.78, 7.1)
-  box(g, 2.0, 1.15, 2.4, paint, 0, 1.68, 5.95)
-  box(g, 1.3, 1.05, 0.08, MAT.chrome, 0, 1.62, 7.18)
-  for (let i = 0; i < 6; i++) box(g, 1.2, 0.04, 0.1, MAT.dark, 0, 1.2 + i * 0.16, 7.2)
+  box(g, 2.5, 0.42, 0.32, MAT.chrome, 0, 0.82, 7.36)
+  box(g, 2.2, 1.3, 2.5, paint, 0, 1.73, 5.95)
+  box(g, 1.4, 1.15, 0.08, MAT.chrome, 0, 1.76, 7.22)
+  for (let i = 0; i < 7; i++) box(g, 1.3, 0.04, 0.1, MAT.dark, 0, 1.3 + i * 0.16, 7.25)
   for (const s of [-1, 1]) {
-    box(g, 0.42, 0.22, 0.08, MAT.head, s * 0.82, 1.28, 7.17)
-    box(g, 0.5, 0.18, 1.5, paint, s * 1.05, 1.18, 5.62)
+    box(g, 0.34, 0.24, 0.08, MAT.head, s * 0.9, 1.42, 7.22)
+    box(g, 0.42, 0.2, 1.5, paint, s * 1.2, 1.14, 5.62)
     cyl(g, 0.34, 1.5, MAT.chrome, s * 1.28, 1.05, 3.55, "z")
     cyl(g, 0.09, 2.5, MAT.chrome, s * 1.32, 3.35, 2.92)
     box(g, 0.62, 0.72, 0.04, MAT.dark, s * 1.0, 0.62, -1.55)
     box(g, 0.08, 0.55, 0.25, MAT.dark, s * 1.62, 2.9, 4.55)
     box(g, 0.45, 0.05, 0.05, MAT.chrome, s * 1.4, 2.9, 4.6)
   }
-  box(g, 2.45, 2.0, 1.9, paint, 0, 2.45, 3.8)
-  box(g, 2.45, 2.45, 2.1, paint, 0, 2.68, 1.8)
-  box(g, 2.2, 0.92, 0.05, MAT.glass, 0, 2.98, 4.76)
-  for (const s of [-1, 1]) box(g, 0.05, 0.72, 0.95, MAT.glass, s * 1.235, 2.98, 4.15)
-  box(g, 2.4, 0.12, 0.35, paint, 0, 3.48, 4.86)
-  for (let i = -2; i <= 2; i++) box(g, 0.16, 0.08, 0.08, MAT.amber, i * 0.42, 3.56, 4.86)
+  box(g, 2.45, 1.9, 1.9, paint, 0, 2.4, 3.8)
+  box(g, 2.45, 2.35, 2.1, paint, 0, 2.63, 1.8)
+  box(g, 2.2, 0.72, 0.05, MAT.glass, 0, 2.95, 4.76)
+  for (const s of [-1, 1]) box(g, 0.05, 0.62, 0.95, MAT.glass, s * 1.235, 2.95, 4.15)
+  box(g, 2.4, 0.12, 0.35, paint, 0, 3.38, 4.86)
+  for (let i = -2; i <= 2; i++) box(g, 0.16, 0.08, 0.08, MAT.amber, i * 0.42, 3.46, 4.86)
   box(g, 2.2, 0.25, 0.08, MAT.dark, 0, 1.0, -1.7)
   for (const s of [-1, 1]) box(g, 0.25, 0.12, 0.05, MAT.tail, s * 0.85, 1.0, -1.75)
   cyl(g, 0.72, 0.16, MAT.dark, 0, 1.18, 0.35)
@@ -236,13 +237,13 @@ export function createTruckView(color = "#8e1b1b") {
 
   // Cab interior, only shown in the cab camera.
   const inside = new THREE.Group()
-  box(inside, 2.3, 0.5, 0.55, MAT.interior, 0, 2.15, 4.45)
+  box(inside, 2.3, 0.62, 0.55, MAT.interior, 0, 2.28, 4.45)
   box(inside, 0.05, 0.95, 1.85, MAT.interior, 1.19, 1.95, 3.8)
   box(inside, 0.05, 0.95, 1.85, MAT.interior, -1.19, 1.95, 3.8)
-  box(inside, 0.1, 1.0, 0.1, MAT.dark, 1.15, 2.95, 4.72)
-  box(inside, 0.1, 1.0, 0.1, MAT.dark, -1.15, 2.95, 4.72)
-  box(inside, 0.08, 0.95, 0.08, MAT.dark, 0, 2.95, 4.74)
-  box(inside, 2.4, 0.05, 1.9, MAT.interior, 0, 3.42, 3.8)
+  box(inside, 0.07, 0.8, 0.07, MAT.dark, 1.17, 2.92, 4.72)
+  box(inside, 0.07, 0.8, 0.07, MAT.dark, -1.17, 2.92, 4.72)
+  box(inside, 0.04, 0.75, 0.04, MAT.dark, 0, 2.92, 4.74)
+  box(inside, 2.4, 0.05, 1.9, MAT.interior, 0, 3.32, 3.8)
   box(inside, 2.4, 2.0, 0.05, MAT.interior, 0, 2.45, 2.88)
   box(inside, 0.6, 0.15, 0.6, MAT.seat, 0.55, 1.75, 3.6)
   const wheelGrp = new THREE.Group()
@@ -254,14 +255,14 @@ export function createTruckView(color = "#8e1b1b") {
   inside.add(wheelGrp)
   // Gauge faces.
   const gauge = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.22), new THREE.MeshBasicMaterial({ map: signTexture([{ text: "◐  ◑  ◒", size: 90 }], { bg: "#111", fg: "#ffcf6a", w: 256, h: 96 }) }))
-  gauge.position.set(0.55, 2.42, 4.17); gauge.rotation.set(-0.5, Math.PI, 0)
+  gauge.position.set(0.55, 2.45, 4.1); gauge.rotation.set(-0.5, Math.PI, 0)
   inside.add(gauge)
   inside.visible = false
   g.add(inside)
 
   // Headlights.
   const beam = new THREE.SpotLight("#fff4dd", 0, 120, 0.55, 0.55, 1.1)
-  beam.position.set(0, 1.4, 7.3)
+  beam.position.set(0, 1.45, 7.5)
   beam.target.position.set(0, 0, 40)
   g.add(beam, beam.target)
 

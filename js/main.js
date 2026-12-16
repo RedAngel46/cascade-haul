@@ -95,6 +95,7 @@ function moveTo(ti) {
   Object.assign(truck, { x: p.x, z: p.z, heading: p.heading, speed: 0, steer: 0 })
   truck.y = groundAt(p.x, p.z).y
   setTrailer(cargo)
+  state.snapCam = true
 }
 
 // --- Jobs ---------------------------------------------------------------------------------
@@ -261,6 +262,7 @@ function startGame(fromSave) {
   setTrailer(null)
   state.job = null
   state.mode = "drive"
+  state.snapCam = true
   $("title").hidden = true
   $("hud").hidden = false
   hud.toast(`Welcome to <b>${TOWNS[truck ? state.lastTown : 0].name}</b>. You're in the depot yard: press <kbd>E</kbd> for the freight board`, 6000)
@@ -350,8 +352,10 @@ function updateCamera(dt, time) {
   }
   if (!dragging && performance.now() - lastDrag > 1800) { orbitYaw *= Math.exp(-dt * 1.2); orbitPitch *= Math.exp(-dt * 1.2) }
   if (state.cam === 0) {
+    if (state.snapCam) { camYaw = t.heading; state.snapCam = false }
     camYaw = lerpAngle(camYaw, t.heading, 1 - Math.exp(-dt * (t.trailer ? 2.2 : 3.2)))
-    const yaw = camYaw + orbitYaw, dist = (t.trailer ? 25 : 13) * zoom, height = (t.trailer ? 7.5 : 4.8) * zoom
+    // With a trailer, sit high enough to see the tractor over the (taller) trailer box.
+    const yaw = camYaw + orbitYaw, dist = (t.trailer ? 26 : 13) * zoom, height = (t.trailer ? 12 : 4.8) * zoom
     v1.set(t.x + fx * 3, t.y + 2.6, t.z + fz * 3)
     const cp = Math.cos(orbitPitch)
     camera.position.set(v1.x - Math.sin(yaw) * dist * cp, v1.y + height + Math.sin(orbitPitch) * dist, v1.z - Math.cos(yaw) * dist * cp)
@@ -413,7 +417,9 @@ function frame(now) {
     const dest = state.job && state.job.to === i
     b.beam.visible = !state.job || dest
     b.beam.material.color.set(dest ? "#4dff88" : "#3da9ff")
-    b.beam.material.opacity = 0.12 + Math.sin(time * 2) * 0.04
+    // Fade the beam out up close so it guides from afar without washing out the bay.
+    const near = smooth((Math.hypot(camera.position.x - b.beam.position.x, camera.position.z - b.beam.position.z) - 30) / 70)
+    b.beam.material.opacity = (0.07 + Math.sin(time * 2) * 0.025) * near
     b.fill.visible = !!dest
   })
   updateCamera(dt, time)
