@@ -61,5 +61,13 @@ button.primary:hover { background: #db4d37; }
 #summary td:last-child { text-align: right; }
 #summary .total td { font-weight: 700; font-size: 1.15rem; color: #7be08a; border-bottom: none; }
 
+#keys { z-index: 30; }
+.keys-card { width: min(520px, 92vw); max-height: min(86vh, 720px); overflow: auto; }
+#keyList { margin-bottom: 8px; }
+.keyrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.keyrow span { flex: 1; color: #d5e0e6; }
+button.slot { min-width: 4.6em; padding: 8px 10px; }
+button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.35); }
+
 #bigmap { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 8; }
 #bigmap.show { display: block; }

@@ -22,19 +22,9 @@
         <div class="buttons">
           <button id="btnContinue" class="primary" hidden>Continue</button>
           <button id="btnNew" class="primary">Start driving</button>
+          <button id="btnKeys">Change keys</button>
         </div>
-        <div class="controls">
-          <div><kbd>W</kbd><kbd>S</kbd> or <kbd>↑</kbd><kbd>↓</kbd><span>Drive, brake, reverse</span></div>
-          <div><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
-          <div><kbd>Space</kbd><span>Parking brake</span></div>
-          <div><kbd>E</kbd><span>Freight board · deliver</span></div>
-          <div><kbd>F</kbd> <kbd>R</kbd><span>Refuel · repair</span></div>
-          <div><kbd>C</kbd><span>Camera: chase, cab, top</span></div>
-          <div><kbd>M</kbd><span>Map</span></div>
-          <div><kbd>H</kbd><span>Horn</span></div>
-          <div><kbd>Drag</kbd><span>Look around · wheel to zoom</span></div>
-          <div><kbd>Esc</kbd><span>Menu</span></div>
-        </div>
+        <div class="controls" id="controlList"></div>
         <p class="small">Keyboard and mouse on a computer. Your progress saves in this browser.</p>
       </div>
     </div>
@@ -60,10 +50,23 @@
         <div class="buttons column">
           <button id="btnResume" class="primary">Resume</button>
           <button id="btnTow">Tow to the nearest depot (€400)</button>
+          <button id="btnKeysPause">Change keys</button>
           <button id="btnMute">Sound: on</button>
           <button id="btnReset">Start a new career</button>
         </div>
-        <p class="small">W/S drive · A/D steer · Space parking brake · E freight board &amp; deliver · F refuel · R repair · C camera · M map · H horn</p>
+        <p class="small" id="pauseHint"></p>
+      </div>
+    </div>
+
+    <div id="keys" class="overlay" hidden>
+      <div class="card keys-card">
+        <div class="brand small-brand">Keys</div>
+        <p class="tag">Click a key, then press the new one. Each action has two slots. Esc cancels a change, unless you are setting the menu key.</p>
+        <div id="keyList"></div>
+        <div class="buttons">
+          <button id="btnKeysDone" class="primary">Done</button>
+          <button id="btnKeysReset">Reset</button>
+        </div>
       </div>
     </div>
 

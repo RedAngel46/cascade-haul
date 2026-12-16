@@ -1,6 +1,7 @@
 // Everything drawn over the 3D view: gauges, minimap, big map, job board, messages.
 import { SIZE, HALF, SEG, EDGES, TOWNS, WATER, heights, clamp } from "./world.js"
 import { TANK } from "./truck.js"
+import { primary } from "./binds.js"
 
 const $ = (id) => document.getElementById(id)
 const W2M = 1024 / SIZE
@@ -165,7 +166,7 @@ export function createHud(world) {
     $("job").innerHTML = j
       ? `<div class="label">Delivering</div><b>${j.cargo.name}</b> → ${TOWNS[j.to].name}<br><span>${gps ? (gps.dist / 1000).toFixed(1) : "–"} km left · due ${clock(j.due)}${state.minutes > j.due ? ' <em class="late">late</em>' : ""}</span>` +
         (gps && gps.inTown >= 0 && gps.inTown !== j.to ? `<div class="next">Take the road to <b>${TOWNS[gps.next].name}</b></div>` : "")
-      : `<div class="label">No cargo</div>Find a depot (blue beam) and press <kbd>E</kbd> in its yard`
+      : `<div class="label">No cargo</div>Find a depot (blue beam) and press <kbd>${primary("board")}</kbd> in its yard`
   }
 
   return { update, toast, prompt, showJobs, hideJobs, summary }

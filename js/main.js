@@ -6,6 +6,7 @@ import { createTruck, createTruckView, createTrailerView, disposeTrailerView, st
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
 import { createHud, money, clock } from "./hud.js"
+import { ACTIONS, loadBinds, resetBinds, held, hit, label, primary, codes, setSlot } from "./binds.js"
 
 const SAVE_KEY = "cascade-haul-v1", FUEL_PRICE = 1.8, REPAIR_PRICE = 35, TOW_PRICE = 400
 const $ = (id) => document.getElementById(id)
@@ -158,26 +159,46 @@ function deliver() {
 
 const keys = new Set()
 const input = { throttle: 0, reverse: 0, steer: 0, handbrake: false }
+let capture = null
+
+loadBinds()
+renderControlList()
+renderKeyList()
+
 addEventListener("keydown", (e) => {
+  if (capture) {
+    e.preventDefault()
+    if (e.repeat) return
+    if (e.code === "Escape" && capture.id !== "pause") { capture = null; renderKeyList(); return }
+    setSlot(capture.id, capture.slot, e.code)
+    capture = null
+    renderKeyList()
+    renderControlList()
+    return
+  }
+  if (!$("keys").hidden) {
+    if (e.code === "Escape") closeKeys()
+    return
+  }
   if (e.repeat) return
   keys.add(e.code)
   if (state.mode === "title") return
   if (state.mode === "jobs") {
     if (/^Digit[1-4]$/.test(e.code)) acceptJob(state.offers[+e.code.slice(5) - 1])
-    if (e.code === "Escape" || e.code === "KeyE") closeJobs()
+    if (e.code === "Escape" || hit("board", e.code)) closeJobs()
     return
   }
-  if (e.code === "Escape" || e.code === "KeyP") return togglePause()
+  if (hit("pause", e.code)) return togglePause()
   if (state.mode !== "drive") return
-  if (e.code === "KeyC") { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
-  if (e.code === "KeyM") state.showMap = !state.showMap
-  if (e.code === "KeyH") audio.horn(true)
-  if (e.code === "KeyE") act("E")
-  if (e.code === "KeyF") act("F")
-  if (e.code === "KeyR") act("R")
-  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault()
+  if (hit("camera", e.code)) { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
+  if (hit("map", e.code)) state.showMap = !state.showMap
+  if (hit("horn", e.code)) audio.horn(true)
+  if (hit("board", e.code)) act("E")
+  if (hit("fuel", e.code)) act("F")
+  if (hit("repair", e.code)) act("R")
+  if (e.code.startsWith("Arrow") || e.code === "Space" || e.code === "Tab") e.preventDefault()
 })
-addEventListener("keyup", (e) => { keys.delete(e.code); if (e.code === "KeyH") audio.horn(false) })
+addEventListener("keyup", (e) => { keys.delete(e.code); if (hit("horn", e.code)) audio.horn(false) })
 addEventListener("blur", () => { keys.clear(); audio.horn(false) })
 
 let orbitYaw = 0, orbitPitch = 0, zoom = 1, dragging = false, lastDrag = 0
@@ -192,11 +213,10 @@ $("c").addEventListener("pointermove", (e) => {
 addEventListener("wheel", (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.2) }, { passive: true })
 
 function readInput() {
-  const k = (...c) => c.some((x) => keys.has(x))
-  input.throttle = k("KeyW", "ArrowUp") ? 1 : 0
-  input.reverse = k("KeyS", "ArrowDown") ? 1 : 0
-  input.steer = (k("KeyA", "ArrowLeft") ? 1 : 0) - (k("KeyD", "ArrowRight") ? 1 : 0)
-  input.handbrake = k("Space")
+  input.throttle = held("throttle", keys) ? 1 : 0
+  input.reverse = held("reverse", keys) ? 1 : 0
+  input.steer = (held("left", keys) ? 1 : 0) - (held("right", keys) ? 1 : 0)
+  input.handbrake = held("brake", keys)
 }
 
 // --- Context actions at depots and pumps -----------------------------------------------
@@ -241,12 +261,12 @@ function act(key) {
 }
 function prompts(c) {
   const p = []
-  const k = (key, text) => (c.slow ? `<kbd>${key}</kbd> ${text}` : text)
-  if (c.canDeliver) p.push(k("E", "Deliver cargo"))
+  const k = (id, text) => (c.slow ? `<kbd>${primary(id)}</kbd> ${text}` : text)
+  if (c.canDeliver) p.push(k("board", "Deliver cargo"))
   else if (c.atDest && c.inYard) p.push("Park the trailer in the green bay")
-  else if (c.inYard && !state.job) p.push(k("E", "Freight board"))
-  if (c.atPump && truck.fuel < TANK - 1) p.push(k("F", `Fill up (${money((TANK - truck.fuel) * FUEL_PRICE)})`))
-  if (c.inYard && truck.damage >= 1) p.push(k("R", `Repair (${money(Math.round(truck.damage) * REPAIR_PRICE)})`))
+  else if (c.inYard && !state.job) p.push(k("board", "Freight board"))
+  if (c.atPump && truck.fuel < TANK - 1) p.push(k("fuel", `Fill up (${money((TANK - truck.fuel) * FUEL_PRICE)})`))
+  if (c.inYard && truck.damage >= 1) p.push(k("repair", `Repair (${money(Math.round(truck.damage) * REPAIR_PRICE)})`))
   if (!c.slow && p.length) p.push("<span class='dim'>stop to use</span>")
   return p.join("<span class='sep'></span>")
 }
@@ -281,7 +301,7 @@ function startGame(fromSave) {
   $("title").hidden = true
   $("hud").hidden = false
   if (state.job) hud.toast(`Welcome back. Deliver <b>${cargo.name}</b> to <b>${TOWNS[state.job.to].name}</b> by ${clock(state.job.due)}`, 6000)
-  else hud.toast(`Welcome to <b>${TOWNS[state.lastTown].name}</b>. You're in the depot yard: press <kbd>E</kbd> for the freight board`, 6000)
+  else hud.toast(`Welcome to <b>${TOWNS[state.lastTown].name}</b>. You're in the depot yard: press <kbd>${primary("board")}</kbd> for the freight board`, 6000)
   save()
 }
 function togglePause() {
@@ -301,6 +321,40 @@ $("btnTow").onclick = () => {
   hud.toast(`Towed to ${TOWNS[ti].name} for ${money(TOW_PRICE)}`)
 }
 $("btnMute").onclick = () => { $("btnMute").textContent = audio.toggleMute() ? "Sound: off" : "Sound: on" }
+$("btnKeys").onclick = openKeys
+$("btnKeysPause").onclick = openKeys
+$("btnKeysDone").onclick = closeKeys
+$("btnKeysReset").onclick = () => { resetBinds(); capture = null; renderKeyList(); renderControlList() }
+
+function openKeys() { capture = null; $("keys").hidden = false; renderKeyList() }
+function closeKeys() { capture = null; $("keys").hidden = true; renderKeyList() }
+function renderKeyList() {
+  $("keyList").innerHTML = ACTIONS.map((a) => {
+    const [a0, a1] = codes(a.id)
+    const slot = (i, code) => `<button type="button" class="slot${capture && capture.id === a.id && capture.slot === i ? " wait" : ""}" data-id="${a.id}" data-slot="${i}">${label(code)}</button>`
+    return `<div class="keyrow"><span>${a.label}</span>${slot(0, a0)}${slot(1, a1)}</div>`
+  }).join("")
+  $("keyList").querySelectorAll(".slot").forEach((b) => {
+    b.onclick = () => { capture = { id: b.dataset.id, slot: +b.dataset.slot }; renderKeyList() }
+  })
+}
+function kbd(id) { return codes(id).filter(Boolean).map((c) => `<kbd>${label(c)}</kbd>`).join("") }
+function renderControlList() {
+  const row = (keysHtml, text) => `<div>${keysHtml}<span>${text}</span></div>`
+  $("controlList").innerHTML = [
+    row(kbd("throttle") + kbd("reverse"), "Drive, brake, reverse"),
+    row(kbd("left") + kbd("right"), "Steer"),
+    row(kbd("brake"), "Parking brake"),
+    row(kbd("board"), "Freight board · deliver"),
+    row(kbd("fuel") + " " + kbd("repair"), "Refuel · repair"),
+    row(kbd("camera"), "Camera: chase, cab, top"),
+    row(kbd("map"), "Map"),
+    row(kbd("horn"), "Horn"),
+    row("<kbd>Drag</kbd>", "Look around · wheel to zoom"),
+    row(kbd("pause"), "Menu"),
+  ].join("")
+  $("pauseHint").innerHTML = `${primary("throttle")}/${primary("reverse")} drive · ${primary("left")}/${primary("right")} steer · ${primary("brake")} parking brake · ${primary("board")} freight · ${primary("fuel")} refuel · ${primary("repair")} repair · ${primary("camera")} camera · ${primary("map")} map · ${primary("horn")} horn`
+}
 $("btnReset").onclick = () => {
   if (!confirm("Start a new career? Your money and deliveries will be reset.")) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }

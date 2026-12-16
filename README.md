@@ -21,6 +21,8 @@ Haul freight between six towns in a misty Pacific Northwest valley. Pick up a lo
 | Mouse wheel | Zoom |
 | Esc | Menu |
 
+Change these from **Change keys** on the title screen or in the pause menu. The new keys are saved in this browser.
+
 ## How a job works
 
 1. Park in a depot yard and press E to open the freight board.
