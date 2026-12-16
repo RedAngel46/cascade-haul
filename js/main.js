@@ -28,7 +28,13 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping
 
 // The same kind of camera as the station walk: a little bloom, warm shadows,
 // darkened corners and fine grain. The valley is still simple geometry.
-const composer = new EffectComposer(renderer)
+// A software renderer (no graphics card, as in the automated tests) gets the cheap path.
+const SOFTWARE = (() => {
+  const gl = renderer.getContext(), ext = gl.getExtension("WEBGL_debug_renderer_info")
+  return /swiftshader|llvmpipe|software/i.test(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "")
+})()
+// Multisampled, so edges and the cut-out branches of the trees stay smooth.
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: SOFTWARE ? 0 : 4 }))
 const filmPass = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
   vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
@@ -100,6 +106,7 @@ const stars = (() => {
 })()
 
 const world = buildWorld(scene)
+if (SOFTWARE) world.water.reflectEvery = 8
 const traffic = createTraffic(scene)
 const audio = createAudio()
 const hud = createHud(world)
@@ -594,6 +601,7 @@ function frame(now) {
   if (state.mode !== "title") hud.update(state, truck, gps)
   filmPass.uniforms.time.value = time
   clouds.uniforms.time.value = time
+  world.forest.update(camera.position, time)
   world.water.uniforms.time.value = time
   composer.render()
 }
@@ -605,8 +613,8 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 })
-view.ready.finally(() => { $("loading").hidden = true })
+Promise.allSettled([view.ready, world.forest.ready]).then(() => { $("loading").hidden = true })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
-window.__haul = { state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
+window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) } }

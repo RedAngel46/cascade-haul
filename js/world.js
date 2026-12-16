@@ -4,6 +4,7 @@ import * as THREE from "three"
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
 import { createWater } from "./water.js"
 import { makeWaterNormals } from "./atmosphere.js"
+import { createForest } from "./forest.js"
 
 export const SIZE = 3600, SEG = 360, HALF = SIZE / 2, STEP = SIZE / SEG
 export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 10
@@ -405,7 +406,7 @@ export function buildWorld(scene) {
 
   // Terrain mesh with vertex colours.
   const pos = new Float32Array(N * N * 3), col = new Float32Array(N * N * 3)
-  const grass = new THREE.Color("#5d7c3c"), grass2 = new THREE.Color("#7b8f45"), forest = new THREE.Color("#3f5a2c")
+  const grass = new THREE.Color("#5d7c3c"), grass2 = new THREE.Color("#7b8f45"), forestFloor = new THREE.Color("#3f5a2c")
   const rock = new THREE.Color("#7a7469"), snow = new THREE.Color("#eef2f5"), sand = new THREE.Color("#b8a77e"), c = new THREE.Color()
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const k = j * N + i, x = -HALF + i * STEP, z = -HALF + j * STEP, h = heights[k]
@@ -413,7 +414,7 @@ export function buildWorld(scene) {
     const hx = heights[j * N + Math.min(SEG, i + 1)] - heights[j * N + Math.max(0, i - 1)]
     const hz = heights[Math.min(SEG, j + 1) * N + i] - heights[Math.max(0, j - 1) * N + i]
     const slope = Math.hypot(hx, hz) / (2 * STEP)
-    c.copy(grass).lerp(grass2, fbm(x * 0.01, z * 0.01)).lerp(forest, smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.45) * 5) * 0.7)
+    c.copy(grass).lerp(grass2, fbm(x * 0.01, z * 0.01)).lerp(forestFloor, smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.45) * 5) * 0.7)
     if (h < WATER + 1.8) c.lerp(sand, smooth((WATER + 1.8 - h) / 1.5))
     c.lerp(rock, smooth((slope - 0.45) * 4))
     c.lerp(snow, smooth((h - 150 - fbm(x * 0.02, z * 0.02) * 40) / 25))
@@ -777,36 +778,30 @@ export function buildWorld(scene) {
   refl.forEach(([x, y, z], i) => { mtx.makeTranslation(x, y + 0.2, z); rp.setMatrixAt(i, mtx); rc.setMatrixAt(i, mtx) })
   scene.add(rp, rc)
 
-  // Forest: instanced conifers in chunks so off-screen chunks are culled.
-  const treeMat = new THREE.MeshStandardMaterial({ map: needleMap, color: "#ffffff", roughness: 0.85 })
-  const chunks = new Map(), TC = 450
-  const tr = rng(4242), tint = new THREE.Color(), v2 = new THREE.Vector3()
-  for (let tries = 0; tries < 60000; tries++) {
+  // The forest: firs and hemlocks on the slopes, cedars and alders down by the water,
+  // the odd dead snag. Kept clear of towns, roads, water, cliffs and the snow line.
+  const trees = [], tr = rng(4242)
+  for (let tries = 0; tries < 150000; tries++) {
     const x = (tr() - 0.5) * (SIZE - 60), z = (tr() - 0.5) * (SIZE - 60)
     const dens = fbm(x * 0.004 + 50, z * 0.004)
-    if (tr() > smooth((dens - 0.36) * 4) * 0.9 + 0.04) continue
+    if (tr() > smooth((dens - 0.33) * 4) * 0.92 + 0.03) continue
     const h = terrainAt(x, z)
-    if (h < WATER + 1.5 || h > 175) continue
-    if (TOWNS.some((t) => Math.hypot(x - t.x, z - t.z) < 175)) continue
-    const r = nearestRoad(x, z, 22)
-    if (r && r.d < 15) continue
-    const sc = 0.7 + tr() * 0.9
-    const key = Math.floor((x + HALF) / TC) + "," + Math.floor((z + HALF) / TC)
-    if (!chunks.has(key)) chunks.set(key, [])
-    chunks.get(key).push([x, h - 0.2, z, sc, tr() * 6.28, tr()])
-    addObstacle({ x, z, r: 0.45 * sc })
+    if (h < WATER + 1.2 || h > 172 + fbm(x * 0.02, z * 0.02) * 25) continue
+    const slope = Math.hypot(terrainAt(x + 3, z) - terrainAt(x - 3, z), terrainAt(x, z + 3) - terrainAt(x, z - 3)) / 6
+    if (slope > 0.85) continue
+    if (TOWNS.some((t) => Math.hypot(x - t.x, z - t.z) < 160)) continue
+    const r = nearestRoad(x, z, 40)
+    if (r && r.d < 14) continue
+    const wet = h < WATER + 9, roadside = r && r.d < 32, pick = tr()
+    // Species: 0 fir, 1 hemlock, 2 cedar, 3 alder, 4 snag.
+    const sp = wet ? (pick < 0.15 ? 0 : pick < 0.35 ? 1 : pick < 0.68 ? 2 : 3)
+      : roadside ? (pick < 0.45 ? 0 : pick < 0.62 ? 1 : pick < 0.78 ? 2 : pick < 0.97 ? 3 : 4)
+        : (pick < 0.5 ? 0 : pick < 0.75 ? 1 : pick < 0.92 ? 2 : pick < 0.97 ? 3 : 4)
+    const sc = sp === 3 ? 0.7 + tr() * 0.4 : sp === 4 ? 0.7 + tr() * 0.5 : 0.55 + tr() * 0.55
+    trees.push([x, h - 0.3, z, sc, tr() * 6.283, sp, tr()])
+    addObstacle({ x, z, r: (sp === 3 ? 0.35 : 0.55) * sc })
   }
-  for (const list of chunks.values()) {
-    const crowns = new THREE.InstancedMesh(TREE.crown, treeMat, list.length)
-    const trunks = new THREE.InstancedMesh(TREE.trunk, barkMat, list.length)
-    list.forEach(([x, y, z, sc, rot, c2], i) => {
-      q.setFromAxisAngle(up, rot)
-      mtx.compose(v.set(x, y, z), q, v2.setScalar(sc))
-      crowns.setMatrixAt(i, mtx); trunks.setMatrixAt(i, mtx)
-      crowns.setColorAt(i, tint.setHSL(0.3 + c2 * 0.06, 0.35 + c2 * 0.15, 0.2 + c2 * 0.08))
-    })
-    for (const im of [crowns, trunks]) { im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im) }
-  }
+  const forest = createForest(scene, trees, HALF)
 
   // Depot beacons (blue = pick up a job here, green = deliver here).
   const beaconGeo = new THREE.CylinderGeometry(2.2, 2.2, 60, 24, 1, true).translate(0, 30, 0)
@@ -833,7 +828,7 @@ export function buildWorld(scene) {
   }
 
   return {
-    terrain, colors: col, beacons, blockedAt, water,
+    terrain, colors: col, beacons, blockedAt, water, forest,
     setNight(f) { for (const [m, max, min = 0] of night) m.emissiveIntensity = lerp(min, max, f) },
   }
 }

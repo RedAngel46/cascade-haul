@@ -127,7 +127,11 @@ export function createWater({ size, level, depth, grid, maxDepth, normals, resol
   mesh.receiveShadow = true
   mesh.frustumCulled = false
   // The plane is rotated in its geometry, so the mirror's normal is +Y in world space.
+  const api = { mesh, uniforms, reflectEvery: 1 }
+  let frame = 0
   mesh.onBeforeRender = (renderer, scene, camera) => {
+    // A slow (software) renderer refreshes the reflection only every few frames.
+    if (frame++ % api.reflectEvery !== 0) return
     mirrorWorld.setFromMatrixPosition(mesh.matrixWorld)
     camWorld.setFromMatrixPosition(camera.matrixWorld)
     normal.set(0, 1, 0)
@@ -171,5 +175,5 @@ export function createWater({ size, level, depth, grid, maxDepth, normals, resol
     renderer.setRenderTarget(prevTarget)
     if (camera.viewport !== undefined) renderer.state.viewport(camera.viewport)
   }
-  return { mesh, uniforms }
+  return api
 }
