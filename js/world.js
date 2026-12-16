@@ -2,6 +2,8 @@
 // Everything is seeded, so every load builds the same world.
 import * as THREE from "three"
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
+import { createWater } from "./water.js"
+import { makeWaterNormals } from "./atmosphere.js"
 
 export const SIZE = 3600, SEG = 360, HALF = SIZE / 2, STEP = SIZE / SEG
 export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 10
@@ -439,11 +441,14 @@ export function buildWorld(scene) {
   scene.add(terrain)
 
   // Water: the lake plus every low inlet and pond, so the 3D world matches the map.
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: "#2c5262", roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.92 }))
-  water.position.set(0, WATER, 0)
-  water.receiveShadow = true
-  scene.add(water)
+  // Its depth comes from the terrain, one texel per terrain vertex, so the shallows show.
+  const MAX_DEPTH = 8, depthData = new Uint8Array(N * N)
+  for (let k = 0; k < N * N; k++) depthData[k] = Math.round(clamp((WATER - heights[k]) / MAX_DEPTH, 0, 1) * 255)
+  const depthTex = new THREE.DataTexture(depthData, N, N, THREE.RedFormat, THREE.UnsignedByteType)
+  depthTex.magFilter = depthTex.minFilter = THREE.LinearFilter
+  depthTex.needsUpdate = true
+  const water = createWater({ size: SIZE, level: WATER, depth: depthTex, grid: { half: HALF, step: STEP, n: N }, maxDepth: MAX_DEPTH, normals: makeWaterNormals() })
+  scene.add(water.mesh)
 
   // Roads.
   const roadTex = canvasTex(512, 512, (g, w, h) => asphalt(g, w, h, rng(5), true))
@@ -828,7 +833,7 @@ export function buildWorld(scene) {
   }
 
   return {
-    terrain, colors: col, beacons, blockedAt,
+    terrain, colors: col, beacons, blockedAt, water,
     setNight(f) { for (const [m, max, min = 0] of night) m.emissiveIntensity = lerp(min, max, f) },
   }
 }

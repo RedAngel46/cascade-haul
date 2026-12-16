@@ -11,6 +11,7 @@ import { createTruck, createTruckView, createTrailerView, disposeTrailerView, st
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
 import { createHud, money, clock } from "./hud.js"
+import { createClouds, createHorizonSampler, fogParams, fogSunDir, fogSunColor } from "./atmosphere.js"
 import { ACTIONS, loadBinds, resetBinds, held, hit, label, primary, codes, setSlot } from "./binds.js"
 
 const SAVE_KEY = "cascade-haul-v1", FUEL_PRICE = 1.8, REPAIR_PRICE = 35, TOW_PRICE = 400
@@ -64,38 +65,19 @@ sky.scale.setScalar(5000)
 scene.add(sky)
 const SU = sky.material.uniforms
 sky.material.fog = false
-SU.turbidity.value = 2.2; SU.rayleigh.value = 3.1; SU.mieCoefficient.value = 0.003; SU.mieDirectionalG.value = 0.7
-const cloudTex = (() => {
-  const c = document.createElement("canvas"); c.width = 512; c.height = 256
-  const g = c.getContext("2d"); g.clearRect(0, 0, 512, 256)
-  let s = 91
-  const rnd = () => { s = (s * 16807) % 2147483647; return (s & 2147483647) / 2147483647 }
-  for (let i = 0; i < 7; i++) {
-    const x = 40 + rnd() * 420, y = 70 + rnd() * 120, rx = 50 + rnd() * 90, ry = 18 + rnd() * 28
-    const grd = g.createRadialGradient(x, y, 8, x, y, rx)
-    grd.addColorStop(0, "rgba(255,255,255,0.85)"); grd.addColorStop(1, "rgba(255,255,255,0)")
-    g.fillStyle = grd
-    g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 6.3); g.fill()
-    g.beginPath(); g.ellipse(x + rx * 0.45, y + 6, rx * 0.6, ry * 0.8, 0, 0, 6.3); g.fill()
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace
-  return t
-})()
-const clouds = new THREE.Group()
-{
-  const mat = new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide })
-  const spots = [[-420, 220, -700, 380], [260, 180, -900, 460], [40, 260, -240, 280], [-700, 150, -200, 340], [620, 170, 180, 360], [-180, 240, 520, 300], [480, 200, -360, 320]]
-  for (const [x, y, z, w] of spots) {
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.42), mat)
-    p.position.set(x, y, z)
-    clouds.add(p)
-  }
-  scene.add(clouds)
-}
+// A deeper, bluer sky: the stock one washes out to white under the film curve.
+sky.material.fragmentShader = sky.material.fragmentShader.replace("gl_FragColor = vec4( retColor, 1.0 );",
+  "retColor = max( mix( vec3( dot( retColor, vec3( 0.2126, 0.7152, 0.0722 ) ) ), retColor, 1.35 ), 0.0 ) * 0.78; gl_FragColor = vec4( retColor, 1.0 );")
+SU.turbidity.value = 3.2; SU.rayleigh.value = 1.6; SU.mieCoefficient.value = 0.004; SU.mieDirectionalG.value = 0.82
+// A drifting cloud deck, lit by the sun and dimmed with the sky.
+const clouds = createClouds()
+scene.add(clouds.dome)
 const envScene = new THREE.Scene(), envSky = new THREE.Mesh(sky.geometry, sky.material)
 envSky.scale.setScalar(50); envScene.add(envSky)
 const pmrem = new THREE.PMREMGenerator(renderer)
 let envRT = null, envAt = -1e9
+const horizon = createHorizonSampler(renderer, envScene)
+const fogAway = new THREE.Color(0.6, 0.66, 0.74), fogToward = new THREE.Color(0.8, 0.8, 0.8)
 
 const hemi = new THREE.HemisphereLight(0xc5d7ee, 0x3e4a2c, 0.45)
 const sun = new THREE.DirectionalLight(0xffffff, 3)
@@ -448,7 +430,8 @@ $("btnReset").onclick = () => {
 
 // --- Sun, sky and lights --------------------------------------------------------------------
 
-const sunDir = new THREE.Vector3(), cDay = new THREE.Color("#8eabC6"), cDusk = new THREE.Color("#e39a62"), cNight = new THREE.Color("#070d16")
+const sunDir = new THREE.Vector3(), cNight = new THREE.Color("#070d16")
+const v3 = new THREE.Color()
 const sunWarm = new THREE.Color("#ff8a3d"), sunNoon = new THREE.Color("#fff1d4"), moonC = new THREE.Color("#8fa6d8")
 let nightF = 0
 function updateSky(minutes, focus) {
@@ -458,22 +441,35 @@ function updateSky(minutes, focus) {
   SU.sunPosition.value.copy(sunDir)
   const day = smooth((el + 0.06) / 0.3)
   nightF = 1 - day
-  const dusk = day * (1 - smooth(el / 0.35))
-  scene.fog.color.copy(cDay).lerp(cDusk, dusk * 0.8).lerp(cNight, nightF)
-  scene.fog.near = lerp(90, 420, day)
-  scene.fog.far = lerp(1100, 3200, day)
-  hemi.intensity = lerp(0.06, 0.32, day)
+  hemi.intensity = lerp(0.05, 0.22, day)
+  scene.environmentIntensity = 0.62
   const above = el > -0.02
   const lightDir = above ? sunDir : new THREE.Vector3(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize()
   sun.color.copy(above ? sunNoon.clone().lerp(sunWarm, 1 - smooth(el / 0.4)) : moonC)
   sun.intensity = above ? 4.4 * smooth(el / 0.12) : 0.22 * nightF
   sun.position.copy(focus).addScaledVector(lightDir, 300)
   sun.target.position.copy(focus)
-  renderer.toneMappingExposure = lerp(0.72, 0.78, day)
+  renderer.toneMappingExposure = lerp(0.72, 0.68, day)
   stars.material.opacity = smooth((nightF - 0.5) * 2) * 0.9
   stars.position.copy(camera.position)
-  clouds.position.set(camera.position.x, 0, camera.position.z)
-  for (const p of clouds.children) p.lookAt(camera.position)
+
+  // Haze: thick in the valleys and thinner up the slopes, with morning mist over the water.
+  const mist = smooth((h - 4.5) / 1.5) * (1 - smooth((h - 6.4) / 1.5))
+  Object.assign(fogParams, { x: 0.00017 + mist * 0.0009 + nightF * 0.0001, y: lerp(0.0042, 0.006, mist), z: 0, w: 0.985 })
+  fogSunDir.x = lightDir.x; fogSunDir.y = lightDir.y; fogSunDir.z = lightDir.z
+  scene.fog.color.copy(fogAway)
+  fogSunColor.r = fogToward.r; fogSunColor.g = fogToward.g; fogSunColor.b = fogToward.b
+  const sunStrength = sun.intensity / 4.4
+  const cu = clouds.uniforms
+  cu.sunDir.value.copy(lightDir)
+  cu.sunColor.value.copy(sun.color).multiplyScalar(above ? sunStrength * 1.25 : 0.05)
+  cu.ambient.value.copy(fogAway).lerp(fogToward, 0.3).multiplyScalar(1.05)
+  cu.horizon.value.copy(fogAway)
+  clouds.dome.position.copy(camera.position)
+  const wu = world.water.uniforms
+  wu.sunDirection.value.copy(lightDir)
+  wu.sunColor.value.copy(sun.color).multiplyScalar(sunStrength)
+  wu.bodyLight.value.copy(sun.color).multiplyScalar(sunStrength * Math.max(lightDir.y, 0) * 0.9).add(v3.copy(fogAway).multiplyScalar(0.55))
   world.setNight(smooth((nightF - 0.2) / 0.5))
   const lights = smooth((nightF - 0.25) / 0.3)
   const braking = truck.brake > 0 || input.handbrake
@@ -490,6 +486,10 @@ function updateSky(minutes, focus) {
     envRT = pmrem.fromScene(envScene, 0, 0.1, 100)
     scene.environment = envRT.texture
     if (old) old.dispose()
+    // The fog takes the sky's own colours just above the horizon.
+    const [toward, away] = horizon.sample(sunDir)
+    fogToward.copy(toward).lerp(cNight, nightF * 0.5)
+    fogAway.copy(away).lerp(cNight, nightF * 0.5)
   }
 }
 
@@ -593,6 +593,8 @@ function frame(now) {
   audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer })
   if (state.mode !== "title") hud.update(state, truck, gps)
   filmPass.uniforms.time.value = time
+  clouds.uniforms.time.value = time
+  world.water.uniforms.time.value = time
   composer.render()
 }
 renderer.setAnimationLoop(frame)
