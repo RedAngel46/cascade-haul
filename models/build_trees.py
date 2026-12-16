@@ -144,7 +144,8 @@ def trunk(bm, uv, col, profile, sides, mat_index):
             bmesh.ops.reverse_faces(bm, faces=faces)
 
 
-def card(bm, uv, col, p0, p1, width, roll, uvrect, sway0, sway1, mat_index, z_floor=0.0, z_ceil=None):
+def card(bm, uv, col, p0, p1, width, roll, uvrect, sway0, sway1, mat_index, z_floor=0.0, z_ceil=None, split=True):
+    """A shallow V along the twig, so the spray is still visible edge-on."""
     axis = p1 - p0
     if axis.length < 1e-4:
         return
@@ -153,12 +154,16 @@ def card(bm, uv, col, p0, p1, width, roll, uvrect, sway0, sway1, mat_index, z_fl
     side = axis_n.cross(helper).normalized()
     binorm = axis_n.cross(side).normalized()
     side = (side * math.cos(roll) + binorm * math.sin(roll)).normalized()
+    normal = axis_n.cross(side).normalized()
     half = width * 0.5
+    bend = half * 0.55
     a = p0 - side * half
-    b = p1 - side * (half * 1.05)
-    c = p1 + side * (half * 1.05)
+    b = p1 - side * (half * 1.04)
+    c = p1 + side * (half * 1.04)
     d = p0 + side * half
-    pts = [a, b, c, d]
+    m0 = p0 + normal * bend
+    m1 = p1 + normal * bend
+    pts = [a, b, c, d, m0, m1]
     zmin = min(p.z for p in pts)
     zmax = max(p.z for p in pts)
     lift = z_floor - zmin if zmin < z_floor else 0.0
@@ -166,26 +171,30 @@ def card(bm, uv, col, p0, p1, width, roll, uvrect, sway0, sway1, mat_index, z_fl
         lift -= zmax + lift - z_ceil
     if abs(lift) > 1e-6:
         pts = [Vector((p.x, p.y, p.z + lift)) for p in pts]
-    a, b, c, d = pts
+        a, b, c, d, m0, m1 = pts
     u0, v0, u1, v1 = uvrect
-    add_quad(
-        bm, uv, col,
-        [a, b, c, d],
-        [(u0, v0), (u1, v0), (u1, v1), (u0, v1)],
-        [sway0, sway1, sway1, sway0],
-        mat_index,
-    )
+    vm = (v0 + v1) * 0.5
+    if split:
+        left = [(u0, v0), (u1, v0), (u1, vm), (u0, vm)]
+        right = [(u0, vm), (u1, vm), (u1, v1), (u0, v1)]
+    else:
+        left = right = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+    add_quad(bm, uv, col, [a, b, m1, m0], left, [sway0, sway1, sway1, sway0], mat_index)
+    add_quad(bm, uv, col, [m0, m1, c, d], right, [sway0, sway1, sway1, sway0], mat_index)
 
 
-def build_impostor(bm, uv, col, height, width, uvrect, rolls, mat_index):
-    u0, v0, u1, v1 = uvrect
-    for roll in rolls:
-        dx = math.cos(roll) * width * 0.5
-        dy = math.sin(roll) * width * 0.5
-        p0 = Vector((-dx, -dy, 0.0))
-        p1 = Vector((dx, dy, 0.0))
-        p2 = Vector((dx, dy, height))
-        p3 = Vector((-dx, -dy, height))
+def build_impostor(bm, uv, col, views, mat_index):
+    """Two crossed quads, each the size of one baked side view."""
+    for v in views:
+        roll = v["roll"]
+        rx, ry = math.cos(roll), math.sin(roll)
+        xmin, xmax = v["xmin"], v["xmax"]
+        zmin, zmax = v["zmin"], v["zmax"]
+        p0 = Vector((xmin * rx, xmin * ry, zmin))
+        p1 = Vector((xmax * rx, xmax * ry, zmin))
+        p2 = Vector((xmax * rx, xmax * ry, zmax))
+        p3 = Vector((xmin * rx, xmin * ry, zmax))
+        u0, v0, u1, v1 = v["uv"]
         add_quad(
             bm, uv, col,
             [p0, p1, p2, p3],
@@ -286,8 +295,8 @@ def alder_crown(bm, uv, col, lod, uvrect, mat_index):
         jitter = rng.uniform(-0.25, 0.25)
         a = pos - tangent * size * 0.5
         b = pos + tangent * size * 0.5
-        card(bm, uv, col, a, b, size * 0.85, jitter, uvrect, sway * 0.65, 1.0, mat_index, 0.0, h)
-        card(bm, uv, col, a, b, size * 0.85, jitter + 1.15, uvrect, sway * 0.65, 1.0, mat_index, 0.0, h)
+        card(bm, uv, col, a, b, size * 0.85, jitter, uvrect, sway * 0.65, 1.0, mat_index, 0.0, h, split=False)
+        card(bm, uv, col, a, b, size * 0.85, jitter + 1.15, uvrect, sway * 0.65, 1.0, mat_index, 0.0, h, split=False)
 
 
 def snag_stubs(bm, uv, col, lod, mat_index):
@@ -372,163 +381,381 @@ def stamp_disk(alpha, x, y, rad):
     view[mask] = 1.0
 
 
-def paint_needles(alpha, x0, y0, x1, y1, rng, droop):
-    """Clumps of needles, dense enough to read as a branch and still cut out."""
-    sub = alpha[y0:y1, x0:x1]
-    h, w = sub.shape
-    yy, xx = np.ogrid[0:h, 0:w]
-    for _ in range(220):
-        cx = rng.uniform(0.06, 0.94) * w
-        cy = rng.uniform(0.08, 0.92) * h
-        rw = rng.uniform(0.045, 0.11) * w
-        rh = rw * rng.uniform(0.28, 0.7)
-        ang = rng.uniform(-1.1, 1.1) + droop * 0.35
-        ca, sa = math.cos(ang), math.sin(ang)
-        dx = xx - cx
-        dy = yy - cy
-        lx = (dx * ca + dy * sa) / max(rw, 1.0)
-        ly = (-dx * sa + dy * ca) / max(rh, 1.0)
-        sub[(lx * lx + ly * ly) <= 1.0] = 1.0
-    edge_y = np.minimum(np.arange(h), h - 1 - np.arange(h)).astype(np.float32)
-    edge_x = np.minimum(np.arange(w), w - 1 - np.arange(w)).astype(np.float32)
-    feather = np.clip(np.minimum(edge_y[:, None], edge_x[None, :]) / 18.0, 0.0, 1.0)
-    tip = np.linspace(1.0, 0.55, w, dtype=np.float32)
-    sub *= feather * tip[None, :]
+def stroke(mask, x0, y0, x1, y1, thick=1):
+    h, w = mask.shape
+    n = int(math.hypot(x1 - x0, y1 - y0)) + 1
+    if n < 1:
+        return
+    xs = np.linspace(x0, x1, n)
+    ys = np.linspace(y0, y1, n)
+    xi = np.clip(np.rint(xs).astype(np.int32), 0, w - 1)
+    yi = np.clip(np.rint(ys).astype(np.int32), 0, h - 1)
+    mask[yi, xi] = True
+    if thick:
+        mask[np.clip(yi + 1, 0, h - 1), xi] = True
+        mask[np.clip(yi - 1, 0, h - 1), xi] = True
+        mask[yi, np.clip(xi + 1, 0, w - 1)] = True
+        mask[yi, np.clip(xi - 1, 0, w - 1)] = True
 
 
-def paint_leaves(alpha, x0, y0, x1, y1, rng):
-    sub = alpha[y0:y1, x0:x1]
-    h, w = sub.shape
-    yy, xx = np.ogrid[0:h, 0:w]
-    for _ in range(80):
-        cx = rng.uniform(0.1, 0.9) * w
-        cy = rng.uniform(0.1, 0.9) * h
-        rw = rng.uniform(0.035, 0.08) * w
-        rh = rw * rng.uniform(1.5, 2.4)
-        ang = rng.uniform(0, math.pi)
-        ca, sa = math.cos(ang), math.sin(ang)
-        dx = xx - cx
-        dy = yy - cy
-        lx = (dx * ca + dy * sa) / rw
-        ly = (-dx * sa + dy * ca) / rh
-        sub[(lx * lx + ly * ly) <= 1.0] = 1.0
-    yy_i = np.minimum(np.arange(h), h - 1 - np.arange(h)).astype(np.float32)
-    xx_i = np.minimum(np.arange(w), w - 1 - np.arange(w)).astype(np.float32)
-    feather = np.clip(np.minimum(yy_i[:, None], xx_i[None, :]) / 14.0, 0.0, 1.0)
-    sub *= feather
+def crisp_alpha(mask):
+    """Hard interior, one pixel of partial alpha on the edge."""
+    alpha = np.zeros(mask.shape, dtype=np.float32)
+    alpha[mask] = 1.0
+    edge = np.zeros(mask.shape, dtype=bool)
+    edge[1:, :] |= mask[:-1, :]
+    edge[:-1, :] |= mask[1:, :]
+    edge[:, 1:] |= mask[:, :-1]
+    edge[:, :-1] |= mask[:, 1:]
+    edge &= ~mask
+    alpha[edge] = 0.7
+    return alpha
 
 
-def paint_impostor(alpha, rgb, x0, y0, x1, y1, kind, color):
-    h = y1 - y0
-    w = x1 - x0
-    yy, xx = np.mgrid[0:h, 0:w]
-    u = (xx + 0.5) / w
-    v = (yy + 0.5) / h
-    cx = u - 0.5
-    if kind == "Snag":
-        trunk_m = np.abs(cx) < 0.08 * (1.15 - 0.35 * v)
-        stub = (np.abs(v - 0.45) < 0.03) & (np.abs(cx) < 0.22) & (cx * np.sign(cx - 0.02) > 0)
-        stub2 = (np.abs(v - 0.68) < 0.025) & (np.abs(cx + 0.12) < 0.14) & (cx < 0)
-        mask = trunk_m | stub | stub2
-        rgb[y0:y1, x0:x1] = (0.34, 0.33, 0.30)
-    elif kind == "Alder":
-        crown = ((cx / 0.42) ** 2 + ((v - 0.62) / 0.30) ** 2) <= 1.0
-        trunk_m = (v < 0.48) & (np.abs(cx) < 0.035)
-        mask = crown | trunk_m
-        rgb[y0:y1, x0:x1] = color
+def paint_needles(alpha, rgb, x0, y0, x1, y1, kind):
+    """A twig with needle sprays. About half the card stays empty, edges stay sharp."""
+    sub_a = alpha[y0:y1, x0:x1]
+    sub_c = rgb[y0:y1, x0:x1]
+    h, w = sub_a.shape
+    mask = np.zeros((h, w), dtype=bool)
+    if kind == "Fir":
+        color = np.array((0.10, 0.24, 0.18), dtype=np.float32)
+        cy = h * 0.50
+        for x in range(8, w - 8):
+            y = int(cy + math.sin(x * 0.04) * 2.0)
+            mask[max(0, y - 1):min(h, y + 2), x] = True
+        i = 0
+        for x in range(8, w - 8, 3):
+            y = cy + math.sin(x * 0.04) * 2.0
+            i += 1
+            for side in (-1, 1):
+                for k in range(3):
+                    ang = side * (math.pi * 0.5 + (k - 1) * 0.30 + ((i * 3) % 5 - 2) * 0.05)
+                    reach = (0.20 + (i % 4) * 0.035) * (1.0 if k == 1 else 0.70)
+                    if i % 9 == 0:
+                        reach *= 0.45
+                    length = h * reach
+                    stroke(mask, x, y, x + math.cos(ang) * 5.0, y + math.sin(ang) * length, 0)
+    elif kind == "Hemlock":
+        color = np.array((0.16, 0.32, 0.22), dtype=np.float32)
+        # Two flat layers. Needles stay shallow, with sky between them.
+        i = 0
+        for cyb in (0.32, 0.68):
+            cy = h * cyb
+            for x in range(6, w - 6):
+                y = int(cy + math.sin(x * 0.07 + cyb * 4) * 1.0)
+                if 0 <= y < h:
+                    mask[y, x] = True
+            for x in range(8, w - 8, 5):
+                y = cy + math.sin(x * 0.07 + cyb * 4) * 1.0
+                i += 1
+                for side in (-1, 1):
+                    for ang_k, len_k in ((0.16, 0.18), (0.42, 0.30)):
+                        ang = side * ang_k
+                        length = h * len_k * (0.82 + (i % 3) * 0.1)
+                        stroke(mask, x, y, x + math.cos(ang) * length, y + math.sin(ang) * length, 0)
     else:
-        # Cone: wide low, pointed top. Cedar hangs, hemlock leans.
-        lean = 0.10 * np.maximum(v - 0.7, 0.0) if kind == "Hemlock" else 0.0
-        if kind == "Cedar":
-            width = 0.46 * (1.0 - v) ** 0.55
-            hang = (v < 0.55) & (np.abs(cx) > width * 0.45) & (np.abs(cx) < width * 1.05) & (((xx // 6) + (yy // 10)) % 2 == 0)
-        elif kind == "Hemlock":
-            width = 0.34 * (1.0 - v) ** 0.8
-            hang = np.zeros_like(cx, dtype=bool)
-        else:
-            width = 0.46 * (1.0 - v) ** 0.72
-            hang = np.zeros_like(cx, dtype=bool)
-        body = (v > 0.08) & (np.abs(cx - lean) < width)
-        trunk_m = (v < 0.22) & (np.abs(cx) < 0.045)
-        mask = body | trunk_m | hang
-        rgb[y0:y1, x0:x1] = color
-    alpha[y0:y1, x0:x1][mask] = 1.0
-    # Ragged edge: knock a few pixels so the billboard is not a perfect triangle.
-    rng = np.random.default_rng(100 + len(kind))
-    noise = rng.random((h, w))
-    edge = alpha[y0:y1, x0:x1]
-    edge[(noise < 0.08) & (v < 0.95)] *= 0.0
+        # Cedar: flat yellow-green fans that hang, with holes between the fronds.
+        color = np.array((0.46, 0.52, 0.16), dtype=np.float32)
+        for band, cyb, spacing, reach in ((0, 0.80, 22, 0.40), (1, 0.48, 26, 0.30)):
+            cy = h * cyb
+            for x in range(10, w - 10):
+                y = int(cy + math.sin(x * 0.025 + band) * 1.2)
+                mask[max(0, y - 1):min(h, y + 2), x] = True
+            for x in range(18, w - 18, spacing):
+                y = cy + math.sin(x * 0.025 + band) * 1.2
+                for k in range(6):
+                    ang = -0.35 - k * 0.38
+                    length = h * reach * (0.75 + (k % 3) * 0.12)
+                    px, py = -math.sin(ang), math.cos(ang)
+                    stroke(mask, x, y, x + math.cos(ang) * length, y + math.sin(ang) * length, 0)
+                    for s in (-1, 1):
+                        off = s * 2.4
+                        stroke(
+                            mask,
+                            x + px * off, y + py * off,
+                            x + math.cos(ang) * length * 0.62 + px * off,
+                            y + math.sin(ang) * length * 0.62 + py * off,
+                            0,
+                        )
+    sub_c[:] = color
+    if kind == "Hemlock":
+        tip = np.linspace(0.82, 1.22, w, dtype=np.float32)
+        sub_c *= tip[None, :, None]
+    np.clip(sub_c, 0.0, 1.0, out=sub_c)
+    sub_a[:] = crisp_alpha(mask)
+    print(f"SPRAY {kind} fill {float((sub_a > 0.5).mean()):.2f}")
 
 
-def shade_block(rgb, x0, y0, x1, y1, tint):
-    h = y1 - y0
-    w = x1 - x0
-    yy = np.linspace(0, 5, h, dtype=np.float32)
-    xx = np.linspace(0, 7, w, dtype=np.float32)
-    shade = 0.78 + 0.22 * (0.5 + 0.5 * np.sin(yy)[:, None] * np.cos(xx)[None, :])
-    block = rgb[y0:y1, x0:x1]
-    block *= shade[..., None]
-    block *= np.array(tint, dtype=np.float32)
+def paint_leaves(alpha, rgb, x0, y0, x1, y1, rng):
+    """Separate mid-green leaves in clusters, with sky between them."""
+    sub_a = alpha[y0:y1, x0:x1]
+    sub_c = rgb[y0:y1, x0:x1]
+    h, w = sub_a.shape
+    mask = np.zeros((h, w), dtype=bool)
+    yy, xx = np.ogrid[0:h, 0:w]
+    cols, rows = 5, 3
+    mid = np.array((0.22, 0.40, 0.16), dtype=np.float32)
+    light = np.array((0.30, 0.48, 0.20), dtype=np.float32)
+    sub_c[:] = mid
+    for r in range(rows):
+        for c in range(cols):
+            cx = (c + 0.5) / cols * w + rng.uniform(-16, 16)
+            cy = (r + 0.5) / rows * h + rng.uniform(-10, 10)
+            rw = w * rng.uniform(0.034, 0.046)
+            rh = rw * rng.uniform(1.8, 2.3)
+            ang = rng.uniform(-0.9, 0.9)
+            ca, sa = math.cos(ang), math.sin(ang)
+            dx = xx - cx
+            dy = yy - cy
+            lx = (dx * ca + dy * sa) / max(rw, 1.0)
+            ly = (-dx * sa + dy * ca) / max(rh, 1.0)
+            leaf = (lx * lx + ly * ly) <= 1.0
+            leaf &= lx > -0.72
+            mask |= leaf
+            sub_c[leaf] = light if (r + c) % 2 else mid
+            bx = cx + rng.uniform(8, 18) * (1 if (r + c) % 2 == 0 else -1)
+            by = cy + rng.uniform(-6, 6)
+            ang2 = ang + rng.uniform(-0.4, 0.4)
+            ca2, sa2 = math.cos(ang2), math.sin(ang2)
+            dx2 = xx - bx
+            dy2 = yy - by
+            rw2, rh2 = rw * 0.72, rh * 0.72
+            lx2 = (dx2 * ca2 + dy2 * sa2) / max(rw2, 1.0)
+            ly2 = (-dx2 * sa2 + dy2 * ca2) / max(rh2, 1.0)
+            buddy = (lx2 * lx2 + ly2 * ly2) <= 1.0
+            buddy &= lx2 > -0.7
+            mask |= buddy
+            sub_c[buddy] = light
+    sub_a[:] = crisp_alpha(mask)
+    print("SPRAY Alder fill", round(float((sub_a > 0.5).mean()), 2))
 
 
-def make_atlas():
-    rgb = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)
-    alpha = np.zeros((ATLAS, ATLAS), dtype=np.float32)
+
+def paint_foliage(rgb, alpha):
+    """Species sprays in the top three quarters. The bottom band is left for the bake."""
     rng = random.Random(9)
     blocks = {
-        "Fir": (0, 512, 512, 1024, (0.22, 0.46, 0.16), 0.15),
-        "Cedar": (512, 512, 1024, 1024, (0.40, 0.52, 0.16), 0.85),
-        "Hemlock": (0, 256, 512, 512, (0.20, 0.40, 0.26), 0.35),
-        "Alder": (512, 256, 1024, 512, (0.62, 0.70, 0.22), 0.0),
+        "Fir": (0, 512, 512, 1024),
+        "Cedar": (512, 512, 1024, 1024),
+        "Hemlock": (0, 256, 512, 512),
+        "Alder": (512, 256, 1024, 512),
     }
-    for name, (x0, y0, x1, y1, color, droop) in blocks.items():
-        rgb[y0:y1, x0:x1] = color
+    for name, (x0, y0, x1, y1) in blocks.items():
         if name == "Alder":
-            paint_leaves(alpha, x0, y0, x1, y1, rng)
+            paint_leaves(alpha, rgb, x0, y0, x1, y1, rng)
         else:
-            paint_needles(alpha, x0, y0, x1, y1, rng, droop)
-        shade_block(rgb, x0, y0, x1, y1, (1, 1, 1))
-    impostors = {
-        "Fir": (0, 0, 204, 256, (0.24, 0.48, 0.18)),
-        "Cedar": (204, 0, 410, 256, (0.42, 0.54, 0.18)),
-        "Hemlock": (410, 0, 614, 256, (0.22, 0.42, 0.28)),
-        "Alder": (614, 0, 818, 256, (0.64, 0.72, 0.24)),
-        "Snag": (818, 0, 1024, 256, (0.48, 0.46, 0.42)),
-    }
-    for name, (x0, y0, x1, y1, color) in impostors.items():
-        rgb[y0:y1, x0:x1] = color
-        paint_impostor(alpha, rgb, x0, y0, x1, y1, name, color)
-    # Bleed inside each cell so mipmaps pick up leaf colour, not black or white.
-    cells = list(blocks.values()) + [(a, b, c, d, e) for a, b, c, d, e in (tuple(v) for v in impostors.values())]
-    # Simpler: bleed the whole atlas after stamping a gutter of alpha 0 between cells.
-    # Bleed inside each cell so a mipmap picks up leaf colour, not the next species.
-    for x0, y0, x1, y1, *_rest in list(blocks.values()) + list(impostors.values()):
-        rgb[y0:y1, x0:x1] = bleed(rgb[y0:y1, x0:x1], alpha[y0:y1, x0:x1], 12)
-    rgb = np.clip(rgb, 0.0, 1.0)
-    alpha = np.clip(alpha, 0.0, 1.0)
-    px = np.dstack([rgb, alpha])
-    img = bpy.data.images.new("atlas", ATLAS, ATLAS, alpha=True)
-    img.pixels.foreach_set(px.reshape(-1))
+            paint_needles(alpha, rgb, x0, y0, x1, y1, name)
+        rgb[y0:y1, x0:x1] = bleed(rgb[y0:y1, x0:x1], alpha[y0:y1, x0:x1], 8)
+    return blocks
+
+
+def new_image(name, rgba, colorspace):
+    h, w = rgba.shape[:2]
+    img = bpy.data.images.new(name, w, h, alpha=True)
+    img.pixels.foreach_set(np.ascontiguousarray(rgba, dtype=np.float32).reshape(-1))
     img.pack()
     try:
-        img.colorspace_settings.name = "sRGB"
+        img.colorspace_settings.name = colorspace
     except Exception as exc:
-        print("atlas colorspace", exc)
+        print("colorspace", name, exc)
+    return img
 
-    # Normal from the alpha slope. Flat where there is no foliage.
-    gy, gx = np.gradient(alpha)
-    nx, ny, nz = -gx * 2.5, -gy * 2.5, np.full_like(alpha, 1.0)
+
+def update_image(img, rgba):
+    img.pixels.foreach_set(np.ascontiguousarray(rgba, dtype=np.float32).reshape(-1))
+    img.pack()
+
+
+def normal_rgba(alpha):
+    # Gentle slope. A hard alpha edge would otherwise bake as a black rim.
+    gy, gx = np.gradient(alpha.astype(np.float32))
+    nx = -gx * 0.8
+    ny = -gy * 0.8
+    nz = np.ones_like(alpha, dtype=np.float32)
     length = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
-    n = np.dstack([(nx / length) * 0.5 + 0.5, (ny / length) * 0.5 + 0.5, (nz / length) * 0.5 + 0.5])
-    nimg = bpy.data.images.new("atlas_normal", ATLAS, ATLAS, alpha=False)
-    nimg.pixels.foreach_set(np.dstack([n, np.ones_like(alpha)]).reshape(-1))
-    nimg.pack()
-    try:
-        nimg.colorspace_settings.name = "Non-Color"
-    except Exception as exc:
-        print("normal colorspace", exc)
-    return img, nimg
+    return np.dstack([
+        (nx / length) * 0.5 + 0.5,
+        (ny / length) * 0.5 + 0.5,
+        (nz / length) * 0.5 + 0.5,
+        np.ones_like(alpha, dtype=np.float32),
+    ]).astype(np.float32)
 
+
+def sample_map(tex, u, v, wrap):
+    th, tw = tex.shape[:2]
+    if wrap:
+        u = np.mod(u, 1.0)
+        v = np.mod(v, 1.0)
+    else:
+        u = np.clip(u, 0.0, 0.9999)
+        v = np.clip(v, 0.0, 0.9999)
+    x = (u * (tw - 1)).astype(np.int32)
+    y = (v * (th - 1)).astype(np.int32)
+    return tex[y, x]
+
+
+def mesh_arrays(obj):
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    ntri = len(mesh.loop_triangles)
+    loops = np.empty(ntri * 3, dtype=np.int32)
+    mesh.loop_triangles.foreach_get("loops", loops)
+    polys = np.empty(ntri, dtype=np.int32)
+    mesh.loop_triangles.foreach_get("polygon_index", polys)
+    loop_verts = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", loop_verts)
+    coords = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", coords)
+    uvs = np.empty(len(mesh.loops) * 2, dtype=np.float32)
+    mesh.uv_layers.active.data.foreach_get("uv", uvs)
+    pmats = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", pmats)
+    tri_loops = loops.reshape(-1, 3)
+    return (
+        coords.reshape(-1, 3),
+        loop_verts[tri_loops],
+        uvs.reshape(-1, 2)[tri_loops],
+        pmats[polys],
+    )
+
+
+def frame_view(coords, roll, height):
+    rx, ry = math.cos(roll), math.sin(roll)
+    sx = coords[:, 0] * rx + coords[:, 1] * ry
+    pad = max(0.15, float(sx.max() - sx.min()) * 0.04)
+    return {
+        "roll": roll,
+        "xmin": float(sx.min()) - pad,
+        "xmax": float(sx.max()) + pad,
+        "zmin": 0.0,
+        "zmax": float(height),
+    }
+
+
+def pack_views(views):
+    """One row of side views, aspect kept, sitting in the bottom of the 1024 atlas."""
+    aspects = []
+    for v in views:
+        aspects.append((v["xmax"] - v["xmin"]) / max(1e-3, v["zmax"] - v["zmin"]))
+    row_h = 1024.0 / sum(aspects)
+    row_h = int(max(32, min(248, math.floor(row_h))))
+    raw = [a * row_h for a in aspects]
+    widths = [max(4, int(round(w))) for w in raw]
+    guard = 0
+    while sum(widths) > 1024 and guard < 6000:
+        widths[max(range(len(widths)), key=lambda i: widths[i])] -= 1
+        guard += 1
+    while sum(widths) < 1024 and guard < 9000:
+        widths[max(range(len(widths)), key=lambda i: raw[i] - widths[i])] += 1
+        guard += 1
+    x = 0
+    for v, w in zip(views, widths):
+        v["px0"] = x
+        v["px1"] = x + w
+        v["ph"] = row_h
+        v["uv"] = (x / ATLAS, 0.0, (x + w) / ATLAS, row_h / ATLAS)
+        x += w
+    print("IMPOSTOR row", row_h, "px, used", x)
+    return row_h
+
+
+def raster_view(coords, tri_vidx, tri_uv, tri_mat, view, atlas_rgb, atlas_a, bark_rgb):
+    roll = view["roll"]
+    rx, ry = math.cos(roll), math.sin(roll)
+    fx, fy = -ry, rx
+    xmin, xmax = view["xmin"], view["xmax"]
+    zmin, zmax = view["zmin"], view["zmax"]
+    px0, px1, ch = view["px0"], view["px1"], view["ph"]
+    cw = px1 - px0
+    cell_c = np.zeros((ch, cw, 3), dtype=np.float32)
+    cell_a = np.zeros((ch, cw), dtype=np.float32)
+    depth = np.full((ch, cw), -1e9, dtype=np.float32)
+    span_x = max(xmax - xmin, 1e-4)
+    span_z = max(zmax - zmin, 1e-4)
+    for i in range(len(tri_mat)):
+        p = coords[tri_vidx[i]]
+        sx = p[:, 0] * rx + p[:, 1] * ry
+        sz = p[:, 2]
+        sd = p[:, 0] * fx + p[:, 1] * fy
+        px = (sx - xmin) / span_x * (cw - 1)
+        py = (sz - zmin) / span_z * (ch - 1)
+        minx = int(math.floor(float(px.min())))
+        maxx = int(math.ceil(float(px.max())))
+        miny = int(math.floor(float(py.min())))
+        maxy = int(math.ceil(float(py.max())))
+        if maxx < 0 or maxy < 0 or minx >= cw or miny >= ch:
+            continue
+        minx = max(minx, 0)
+        miny = max(miny, 0)
+        maxx = min(maxx, cw - 1)
+        maxy = min(maxy, ch - 1)
+        x0p, x1p, x2p = float(px[0]), float(px[1]), float(px[2])
+        y0p, y1p, y2p = float(py[0]), float(py[1]), float(py[2])
+        den = (y1p - y2p) * (x0p - x2p) + (x2p - x1p) * (y0p - y2p)
+        if abs(den) < 1e-6:
+            continue
+        ys, xs = np.mgrid[miny:maxy + 1, minx:maxx + 1]
+        xf = xs.astype(np.float32) + 0.5
+        yf = ys.astype(np.float32) + 0.5
+        w0 = ((y1p - y2p) * (xf - x2p) + (x2p - x1p) * (yf - y2p)) / den
+        w1 = ((y2p - y0p) * (xf - x2p) + (x0p - x2p) * (yf - y2p)) / den
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= -0.002) & (w1 >= -0.002) & (w2 >= -0.002)
+        if not np.any(inside):
+            continue
+        d = w0 * float(sd[0]) + w1 * float(sd[1]) + w2 * float(sd[2])
+        closer = inside & (d > depth[miny:maxy + 1, minx:maxx + 1])
+        if not np.any(closer):
+            continue
+        uv = tri_uv[i]
+        uu = w0 * float(uv[0, 0]) + w1 * float(uv[1, 0]) + w2 * float(uv[2, 0])
+        vv = w0 * float(uv[0, 1]) + w1 * float(uv[1, 1]) + w2 * float(uv[2, 1])
+        if int(tri_mat[i]) == 0:
+            col = sample_map(bark_rgb, uu, vv, True)
+            write = closer
+        else:
+            col = sample_map(atlas_rgb, uu, vv, False)
+            fa = sample_map(atlas_a, uu, vv, False)
+            write = closer & (fa >= 0.5)
+        if not np.any(write):
+            continue
+        sub_d = depth[miny:maxy + 1, minx:maxx + 1]
+        sub_c = cell_c[miny:maxy + 1, minx:maxx + 1]
+        sub_a = cell_a[miny:maxy + 1, minx:maxx + 1]
+        sub_d[write] = d[write]
+        sub_c[write] = col[write]
+        sub_a[write] = 1.0
+    filled = cell_a > 0.5
+    if np.any(filled):
+        cell_c[~filled] = cell_c[filled].mean(axis=0)
+    cell_a = crisp_alpha(filled)
+    atlas_rgb[0:ch, px0:px1] = np.clip(cell_c, 0.0, 1.0)
+    atlas_a[0:ch, px0:px1] = cell_a
+
+
+def bake_impostors(rgb, alpha, bark_px, heights):
+    """Render each LOD0 from two side angles into the bottom of the atlas."""
+    views = []
+    cached = {}
+    for name in ("Fir", "Cedar", "Hemlock", "Alder", "Snag"):
+        coords, tri_vidx, tri_uv, tri_mat = mesh_arrays(bpy.data.objects[name + "_LOD0"])
+        cached[name] = (coords, tri_vidx, tri_uv, tri_mat)
+        for roll in (0.0, math.pi * 0.5):
+            view = frame_view(coords, roll, heights[name])
+            view["name"] = name
+            views.append(view)
+    pack_views(views)
+    for view in views:
+        name = view["name"]
+        coords, tri_vidx, tri_uv, tri_mat = cached[name]
+        raster_view(coords, tri_vidx, tri_uv, tri_mat, view, rgb, alpha, bark_px[name])
+        print("BAKE", name, "roll", round(view["roll"], 3), "uv", tuple(round(u, 3) for u in view["uv"]))
+    row_h = views[0]["ph"]
+    if row_h < 256:
+        # Keep the unused strip the colour of the baked row, so a mipmap does not pick up black.
+        rgb[row_h:256] = rgb[row_h - 1]
+    return views
 
 def paint_bark(kind, rng):
     h = w = BARK
@@ -550,8 +777,11 @@ def paint_bark(kind, rng):
         plate = ((np.sin(x * 30.0) > 0) & (np.sin(y * 22.0) > 0)).astype(np.float32)
         rgb = tone((0.42, 0.32, 0.22), (0.8 + 0.25 * n) * (1.0 - 0.18 * plate))
     elif kind == "Alder":
-        lent = (np.abs(np.sin(y * 70.0)) > 0.92).astype(np.float32) * (np.sin(x * 40.0) > 0.2)
-        rgb = tone((0.82, 0.78, 0.68), (0.92 + 0.1 * n) * (1.0 - 0.22 * lent))
+        # Grey-white bark with a few large dark patches.
+        patch = (np.sin(x * 7.5 + 0.6) * np.sin(y * 5.0 + 1.2) > 0.42).astype(np.float32)
+        patch2 = (np.sin(x * 11.0 + 2.0) * np.sin(y * 3.4) > 0.70).astype(np.float32)
+        dark = np.clip(patch * 0.62 + patch2 * 0.40, 0.0, 1.0)
+        rgb = tone((0.76, 0.75, 0.72), (0.90 + 0.12 * n) * (1.0 - 0.70 * dark))
     else:
         crack = (np.sin(x * 26.0 + y * 3.0) > 0.55).astype(np.float32)
         rgb = tone((0.58, 0.56, 0.50), (0.8 + 0.2 * n) * (1.0 - 0.28 * crack))
@@ -565,7 +795,7 @@ def paint_bark(kind, rng):
         img.colorspace_settings.name = "sRGB"
     except Exception as exc:
         print("bark colorspace", exc)
-    return img
+    return img, px[:, :, :3].copy()
 
 
 def make_material_bark(name, image):
@@ -597,7 +827,7 @@ def make_material_foliage(name, albedo, normal):
     ntex = nt.nodes.new("ShaderNodeTexImage")
     ntex.image = normal
     nmap = nt.nodes.new("ShaderNodeNormalMap")
-    nmap.inputs["Strength"].default_value = 0.45
+    nmap.inputs["Strength"].default_value = 0.25
     nt.links.new(ntex.outputs["Color"], nmap.inputs["Color"])
     nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
     clip = nt.nodes.new("ShaderNodeMath")
@@ -614,13 +844,6 @@ UV = {
     "Cedar": (0.5, 0.5, 1.0, 1.0),
     "Hemlock": (0.0, 0.25, 0.5, 0.5),
     "Alder": (0.5, 0.25, 1.0, 0.5),
-}
-IMP = {
-    "Fir": (0.0, 0.0, 204 / 1024, 0.25),
-    "Cedar": (204 / 1024, 0.0, 410 / 1024, 0.25),
-    "Hemlock": (410 / 1024, 0.0, 614 / 1024, 0.25),
-    "Alder": (614 / 1024, 0.0, 818 / 1024, 0.25),
-    "Snag": (818 / 1024, 0.0, 1.0, 0.25),
 }
 
 CONIFERS = {
@@ -639,7 +862,7 @@ CONIFERS = {
 }
 
 
-def build_all(atlas, normal, barks, needles, leaves):
+def build_near(barks, needles, leaves):
     counts = {}
     for name, spec in CONIFERS.items():
         bark = barks[name]
@@ -649,20 +872,14 @@ def build_all(atlas, normal, barks, needles, leaves):
             trunk(bm, uv, col, trunk_profile(spec["height"], spec["base_r"], spec["top_r"], p["tsegs"], spec["lean"]), p["sides"], 0)
             conifer_crown(bm, uv, col, spec, lod, UV[name], 1)
             counts[f"{name}_LOD{lod}"] = finish(f"{name}_LOD{lod}", bm, [bark, needles], limit)
-        mesh, bm, uv, col = new_sheet()
-        build_impostor(bm, uv, col, spec["height"], spec["impostor_w"], IMP[name], (0.0, 1.047, 2.094), 0)
-        counts[f"{name}_LOD2"] = finish(f"{name}_LOD2", bm, [needles], 8)
 
-    # Red alder. Pale bark, rounded leaf crown, 15 m.
+    # Red alder. Thin grey trunk, rounded leaf crown, 15 m.
     bark = barks["Alder"]
     for lod, limit, sides, segs in ((0, 3000, 6, 7), (1, 600, 5, 4)):
         mesh, bm, uv, col = new_sheet()
-        trunk(bm, uv, col, trunk_profile(8.6, 0.30, 0.08, segs, 0.0), sides, 0)
+        trunk(bm, uv, col, trunk_profile(8.6, 0.16, 0.04, segs, 0.0), sides, 0)
         alder_crown(bm, uv, col, lod, UV["Alder"], 1)
         counts[f"Alder_LOD{lod}"] = finish(f"Alder_LOD{lod}", bm, [bark, leaves], limit)
-    mesh, bm, uv, col = new_sheet()
-    build_impostor(bm, uv, col, 15.0, 10.0, IMP["Alder"], (0.0, 1.047, 2.094), 0)
-    counts["Alder_LOD2"] = finish("Alder_LOD2", bm, [leaves], 8)
 
     # Dead snag, 12 m, no foliage on the near LODs.
     bark = barks["Snag"]
@@ -673,10 +890,25 @@ def build_all(atlas, normal, barks, needles, leaves):
         trunk(bm, uv, col, profile, sides, 0)
         snag_stubs(bm, uv, col, lod, 0)
         counts[f"Snag_LOD{lod}"] = finish(f"Snag_LOD{lod}", bm, [bark], limit)
+    return counts
+
+
+def build_far(views, needles, leaves):
+    """LOD2 is two crossed quads textured with the baked side views."""
+    counts = {}
+    by = {}
+    for v in views:
+        by.setdefault(v["name"], []).append(v)
+    for name in ("Fir", "Cedar", "Hemlock"):
+        mesh, bm, uv, col = new_sheet()
+        build_impostor(bm, uv, col, by[name], 0)
+        counts[f"{name}_LOD2"] = finish(f"{name}_LOD2", bm, [needles], 8)
     mesh, bm, uv, col = new_sheet()
-    # Two crossed quads. The dead silhouette sits on the shared atlas, so this
-    # mesh uses Needles (the atlas) rather than the opaque bark.
-    build_impostor(bm, uv, col, 12.0, 3.4, IMP["Snag"], (0.0, 1.571), 0)
+    build_impostor(bm, uv, col, by["Alder"], 0)
+    counts["Alder_LOD2"] = finish("Alder_LOD2", bm, [leaves], 8)
+    mesh, bm, uv, col = new_sheet()
+    # The dead silhouette sits on the shared atlas, so this mesh uses Needles.
+    build_impostor(bm, uv, col, by["Snag"], 0)
     counts["Snag_LOD2"] = finish("Snag_LOD2", bm, [needles], 8)
     return counts
 
@@ -748,14 +980,32 @@ def verify():
 
 def main():
     print("textures")
-    atlas, normal = make_atlas()
+    rgb = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)
+    alpha = np.zeros((ATLAS, ATLAS), dtype=np.float32)
+    paint_foliage(rgb, alpha)
+    atlas = new_image("atlas", np.dstack([np.clip(rgb, 0.0, 1.0), np.clip(alpha, 0.0, 1.0)]), "sRGB")
+    normal = new_image("atlas_normal", normal_rgba(alpha), "Non-Color")
     barks = {}
+    bark_px = {}
+    seeds = {"Fir": 3, "Cedar": 5, "Hemlock": 7, "Alder": 11, "Snag": 13}
     for kind in ("Fir", "Cedar", "Hemlock", "Alder", "Snag"):
-        barks[kind] = make_material_bark("Bark_" + kind, paint_bark(kind, np.random.default_rng({"Fir": 3, "Cedar": 5, "Hemlock": 7, "Alder": 11, "Snag": 13}[kind])))
+        img, arr = paint_bark(kind, np.random.default_rng(seeds[kind]))
+        barks[kind] = make_material_bark("Bark_" + kind, img)
+        bark_px[kind] = arr
     needles = make_material_foliage("Needles", atlas, normal)
     leaves = make_material_foliage("Leaves", atlas, normal)
     print("meshes")
-    build_all(atlas, normal, barks, needles, leaves)
+    counts = build_near(barks, needles, leaves)
+    heights = {name: spec["height"] for name, spec in CONIFERS.items()}
+    heights["Alder"] = 15.0
+    heights["Snag"] = 12.0
+    print("bake")
+    views = bake_impostors(rgb, alpha, bark_px, heights)
+    update_image(atlas, np.dstack([np.clip(rgb, 0.0, 1.0), np.clip(alpha, 0.0, 1.0)]))
+    update_image(normal, normal_rgba(alpha))
+    counts.update(build_far(views, needles, leaves))
+    for name in sorted(counts):
+        print("COUNT", name, counts[name])
     export_glb()
     verify()
 
