@@ -34,6 +34,8 @@ Pay is shown on the board. An on-time delivery adds a bonus. Arriving late, or d
 
 Progress is saved in this browser.
 
+The engine is a recording of a diesel semi with a trailer: idling up close, and pulling away. With a load on, it sits lower and louder. Horn, tires, wind and the air brakes are still made in the browser.
+
 ## Run it locally
 
 From the project folder, start any static server:

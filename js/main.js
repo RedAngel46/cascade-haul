@@ -520,7 +520,7 @@ function frame(now) {
   })
   updateCamera(dt, time)
   updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
-  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake })
+  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer })
   if (state.mode !== "title") hud.update(state, truck, gps)
   renderer.render(scene, camera)
 }

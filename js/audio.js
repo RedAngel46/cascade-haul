@@ -1,9 +1,12 @@
-// Sound, synthesised with Web Audio. The engine is a six-cylinder diesel:
-// a low firing pulse, a muffled exhaust overtone, a light knock, and a turbo
-// whistle that lags behind the throttle. Road, wind, horn and air brakes sit around it.
+// Engine is a recording of a diesel semi with a trailer, not a tone.
+// Idle: Freesound 637916, kyles, CC0. Pulling away: Freesound 405085, kyles, CC0.
+// Rate only nudges with rpm. Throttle and a loaded trailer change the mix.
+// Road, wind, horn and air brakes stay around it.
 export function createAudio() {
   let ctx = null, master, muted = false, lastSpeed = 0
-  let engGain, filt, rumble, body, knock, knockGain, turbo, turboGain, lfo, lfoDepth
+  let engGain, filt, shelf
+  let idleGain, haulGain, idleSrc, haulSrc
+  let turboGain, turboFilt
   let roadGain, roadFilt, windGain, hornGain
 
   function noiseBuffer() {
@@ -12,35 +15,46 @@ export function createAudio() {
     for (let i = 0; i < d.length; i++) { last = last * 0.98 + (Math.random() * 2 - 1) * 0.02; d[i] = last * 8 + (Math.random() * 2 - 1) * 0.08 }
     return b
   }
-  function tone(type, vol) {
-    const o = ctx.createOscillator(); o.type = type
-    const g = ctx.createGain(); g.gain.value = vol
-    o.connect(g); o.start()
-    return [o, g]
+
+  function loop(buffer, gainNode) {
+    const src = ctx.createBufferSource()
+    src.buffer = buffer
+    src.loop = true
+    src.connect(gainNode)
+    src.start()
+    return src
+  }
+
+  async function loadEngine() {
+    const files = ["../audio/engine-idle.wav", "../audio/engine-haul.wav"]
+    const buffers = await Promise.all(files.map(async (file) => {
+      const res = await fetch(new URL(file, import.meta.url))
+      if (!res.ok) throw new Error(file)
+      return ctx.decodeAudioData(await res.arrayBuffer())
+    }))
+    idleGain = ctx.createGain(); idleGain.gain.value = 0
+    haulGain = ctx.createGain(); haulGain.gain.value = 0
+    idleGain.connect(shelf)
+    haulGain.connect(shelf)
+    idleSrc = loop(buffers[0], idleGain)
+    haulSrc = loop(buffers[1], haulGain)
   }
 
   function start() {
     if (ctx) { ctx.resume(); return }
     ctx = new (window.AudioContext || window.webkitAudioContext)()
-    master = ctx.createGain(); master.gain.value = muted ? 0 : 0.42; master.connect(ctx.destination)
+    master = ctx.createGain(); master.gain.value = muted ? 0 : 0.55; master.connect(ctx.destination)
 
-    filt = ctx.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 200; filt.Q.value = 0.6
+    filt = ctx.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 900; filt.Q.value = 0.5
+    shelf = ctx.createBiquadFilter(); shelf.type = "lowshelf"; shelf.frequency.value = 160; shelf.gain.value = 0
     engGain = ctx.createGain(); engGain.gain.value = 0
-    filt.connect(engGain).connect(master)
+    shelf.connect(filt).connect(engGain).connect(master)
 
-    ;[rumble] = [tone("sine", 0.7)].map(([o, g]) => { g.connect(filt); return o })
-    ;[body] = [tone("triangle", 0.28)].map(([o, g]) => { g.connect(filt); return o })
-    const knockFilt = ctx.createBiquadFilter(); knockFilt.type = "highpass"; knockFilt.frequency.value = 420
-    knockGain = ctx.createGain(); knockGain.gain.value = 0.04
-    ;[knock] = [tone("square", 1)].map(([o, g]) => { g.gain.value = 0.2; g.connect(knockFilt).connect(knockGain).connect(engGain); return o })
-
+    // Turbo is a band of noise, not a whistle tone. It lags the throttle.
+    const turboSrc = ctx.createBufferSource(); turboSrc.buffer = noiseBuffer(); turboSrc.loop = true
+    turboFilt = ctx.createBiquadFilter(); turboFilt.type = "bandpass"; turboFilt.frequency.value = 1400; turboFilt.Q.value = 4
     turboGain = ctx.createGain(); turboGain.gain.value = 0
-    ;[turbo] = [tone("sine", 1)].map(([o, g]) => { g.connect(turboGain).connect(master); return o })
-
-    // A slow wobble on the firing rate, only really there at idle.
-    lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 2.2
-    lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0
-    lfo.connect(lfoDepth).connect(rumble.frequency); lfo.start()
+    turboSrc.connect(turboFilt).connect(turboGain).connect(master); turboSrc.start()
 
     const nb = noiseBuffer()
     const roadSrc = ctx.createBufferSource(); roadSrc.buffer = nb; roadSrc.loop = true
@@ -56,27 +70,31 @@ export function createAudio() {
     const hf = ctx.createBiquadFilter(); hf.type = "lowpass"; hf.frequency.value = 1600
     hornGain.connect(master); hf.connect(hornGain)
     for (const f of [185, 233, 277]) { const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.connect(hf); o.start() }
+
+    loadEngine().catch(() => {})
   }
 
-  function update({ rpm, throttle, speed, paved, braking }) {
+  function update({ rpm, throttle, speed, paved, braking, loaded }) {
     if (!ctx) return
     const t = ctx.currentTime, load = Math.min(1, Math.abs(throttle)), sp = Math.abs(speed)
-    const fire = Math.max(26, (rpm / 60) * 3)
-    rumble.frequency.setTargetAtTime(fire, t, 0.045)
-    body.frequency.setTargetAtTime(fire * 2, t, 0.045)
-    knock.frequency.setTargetAtTime(fire, t, 0.03)
-    filt.frequency.setTargetAtTime(150 + load * 480 + (rpm - 600) * 0.2, t, 0.1)
-    const coast = sp > 3 && load < 0.08 ? 0.05 : 0
-    engGain.gain.setTargetAtTime(0.055 + load * 0.2 + coast, t, 0.09)
-    knockGain.gain.setTargetAtTime(0.025 + load * 0.08, t, 0.08)
-    const spool = load * Math.min(1, Math.max(0, (rpm - 1050) / 650))
-    turbo.frequency.setTargetAtTime(820 + rpm * 0.65, t, 0.22)
-    turboGain.gain.setTargetAtTime(spool * 0.04, t, spool > 0.15 ? 0.4 : 0.15)
-    const idle = rpm < 860 && load < 0.12
-    lfo.frequency.setTargetAtTime(idle ? 2.3 : 0.4, t, 0.3)
-    lfoDepth.gain.setTargetAtTime(idle ? 5 : 0, t, 0.25)
+    if (idleSrc) {
+      // Stay near the recorded speed. A big pitch shift is what made it sound like a tone.
+      const rate = Math.min(1.22, 0.98 + Math.max(0, rpm - 640) / 7000)
+      idleSrc.playbackRate.setTargetAtTime(rate, t, 0.12)
+      haulSrc.playbackRate.setTargetAtTime(Math.min(1.28, rate * 1.05), t, 0.1)
+      const heavy = loaded ? 1 : 0
+      idleGain.gain.setTargetAtTime(0.85 * (1 - load * 0.45), t, 0.1)
+      haulGain.gain.setTargetAtTime((0.05 + load * 0.95) * (heavy ? 1.2 : 0.72), t, 0.12)
+      shelf.gain.setTargetAtTime(heavy ? 7 : 1.5, t, 0.2)
+      filt.frequency.setTargetAtTime(520 + load * 1400 + (rpm - 600) * 0.15 - heavy * 80, t, 0.12)
+      const coast = sp > 3 && load < 0.08
+      engGain.gain.setTargetAtTime(coast ? 0.28 : 0.72 + load * 0.35, t, 0.1)
+      const spool = load * Math.min(1, Math.max(0, (rpm - 1100) / 700))
+      turboFilt.frequency.setTargetAtTime(1100 + rpm * 0.55, t, 0.35)
+      turboGain.gain.setTargetAtTime(spool * 0.045, t, spool > 0.15 ? 0.45 : 0.18)
+    }
     roadFilt.frequency.setTargetAtTime(paved ? 220 + sp * 9 : 140, t, 0.2)
-    roadGain.gain.setTargetAtTime(Math.min(0.16, sp * 0.0055) * (paved ? 1 : 2.2), t, 0.12)
+    roadGain.gain.setTargetAtTime(Math.min(0.16, sp * 0.0055) * (paved ? 1 : 2.2) * (loaded ? 1.35 : 1), t, 0.12)
     windGain.gain.setTargetAtTime(sp > 10 ? Math.min(0.09, ((sp - 10) / 22) ** 2 * 0.09) : 0, t, 0.25)
     if (lastSpeed > 0.6 && sp < 0.05 && braking) hiss()
     lastSpeed = sp
@@ -107,7 +125,7 @@ export function createAudio() {
     g.gain.setValueAtTime(Math.min(0.5, 0.12 + strength * 0.035), t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32)
     o.connect(g).connect(master); o.start(t); o.stop(t + 0.36)
   }
-  function toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.42; return muted }
+  function toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.55; return muted }
 
   return { start, update, horn, hiss, chime, bump, toggleMute }
 }
