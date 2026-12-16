@@ -65,6 +65,33 @@ scene.add(sky)
 const SU = sky.material.uniforms
 sky.material.fog = false
 SU.turbidity.value = 2.2; SU.rayleigh.value = 3.1; SU.mieCoefficient.value = 0.003; SU.mieDirectionalG.value = 0.7
+const cloudTex = (() => {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 256
+  const g = c.getContext("2d"); g.clearRect(0, 0, 512, 256)
+  let s = 91
+  const rnd = () => { s = (s * 16807) % 2147483647; return (s & 2147483647) / 2147483647 }
+  for (let i = 0; i < 7; i++) {
+    const x = 40 + rnd() * 420, y = 70 + rnd() * 120, rx = 50 + rnd() * 90, ry = 18 + rnd() * 28
+    const grd = g.createRadialGradient(x, y, 8, x, y, rx)
+    grd.addColorStop(0, "rgba(255,255,255,0.85)"); grd.addColorStop(1, "rgba(255,255,255,0)")
+    g.fillStyle = grd
+    g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 6.3); g.fill()
+    g.beginPath(); g.ellipse(x + rx * 0.45, y + 6, rx * 0.6, ry * 0.8, 0, 0, 6.3); g.fill()
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace
+  return t
+})()
+const clouds = new THREE.Group()
+{
+  const mat = new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide })
+  const spots = [[-420, 220, -700, 380], [260, 180, -900, 460], [40, 260, -240, 280], [-700, 150, -200, 340], [620, 170, 180, 360], [-180, 240, 520, 300], [480, 200, -360, 320]]
+  for (const [x, y, z, w] of spots) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.42), mat)
+    p.position.set(x, y, z)
+    clouds.add(p)
+  }
+  scene.add(clouds)
+}
 const envScene = new THREE.Scene(), envSky = new THREE.Mesh(sky.geometry, sky.material)
 envSky.scale.setScalar(50); envScene.add(envSky)
 const pmrem = new THREE.PMREMGenerator(renderer)
@@ -445,6 +472,8 @@ function updateSky(minutes, focus) {
   renderer.toneMappingExposure = lerp(0.72, 0.78, day)
   stars.material.opacity = smooth((nightF - 0.5) * 2) * 0.9
   stars.position.copy(camera.position)
+  clouds.position.set(camera.position.x, 0, camera.position.z)
+  for (const p of clouds.children) p.lookAt(camera.position)
   world.setNight(smooth((nightF - 0.2) / 0.5))
   const lights = smooth((nightF - 0.25) / 0.3)
   const braking = truck.brake > 0 || input.handbrake
@@ -483,11 +512,16 @@ function updateCamera(dt, time) {
   if (state.cam === 0) {
     if (state.snapCam) { camYaw = t.heading; state.snapCam = false }
     camYaw = lerpAngle(camYaw, t.heading, 1 - Math.exp(-dt * (t.trailer ? 2.2 : 3.2)))
-    // With a trailer, sit high enough to see the tractor over the (taller) trailer box.
-    const yaw = camYaw + orbitYaw, dist = (t.trailer ? 26 : 13) * zoom, height = (t.trailer ? 12 : 4.8) * zoom
-    v1.set(t.x + fx * 3, t.y + 2.6, t.z + fz * 3)
+    // Rear three-quarter, the angle the truck-sim videos use, so the hood and the road both show.
+    const yaw = camYaw + orbitYaw
+    const dist = (t.trailer ? 24 : 16) * zoom, height = (t.trailer ? 7.5 : 4.6) * zoom, side = 5.5 * zoom
+    v1.set(t.x + fx * 4, t.y + 1.7, t.z + fz * 4)
     const cp = Math.cos(orbitPitch)
-    camera.position.set(v1.x - Math.sin(yaw) * dist * cp, v1.y + height + Math.sin(orbitPitch) * dist, v1.z - Math.cos(yaw) * dist * cp)
+    camera.position.set(
+      v1.x - Math.sin(yaw) * dist * cp + Math.cos(yaw) * side,
+      v1.y + height + Math.sin(orbitPitch) * dist,
+      v1.z - Math.cos(yaw) * dist * cp - Math.sin(yaw) * side,
+    )
     camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z).y + 1.5)
     camera.lookAt(v1.x, v1.y + 1.2, v1.z)
   } else if (state.cam === 1) {
