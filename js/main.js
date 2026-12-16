@@ -88,10 +88,14 @@ const fogAway = new THREE.Color(0.6, 0.66, 0.74), fogToward = new THREE.Color(0.
 const hemi = new THREE.HemisphereLight(0xc5d7ee, 0x3e4a2c, 0.45)
 const sun = new THREE.DirectionalLight(0xffffff, 3)
 sun.castShadow = true
-sun.shadow.mapSize.set(2048, 2048)
-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 700 })
-sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04
+// One big, sharp shadow map around the truck (5 cm per texel), snapped to its texel grid
+// in updateSky so the edges don't crawl as you drive.
+const SHADOW_MAP = 4096, SHADOW_HALF = 105
+sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP)
+Object.assign(sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 1, far: 800 })
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.05
 scene.add(hemi, sun, sun.target)
+const shadowRight = new THREE.Vector3(), shadowUp = new THREE.Vector3(), shadowFocus = new THREE.Vector3()
 
 const stars = (() => {
   const r = rng(8), p = []
@@ -106,7 +110,7 @@ const stars = (() => {
 })()
 
 const world = buildWorld(scene)
-if (SOFTWARE) world.water.reflectEvery = 8
+if (SOFTWARE) { world.water.reflectEvery = 8; sun.shadow.mapSize.set(2048, 2048) }
 const traffic = createTraffic(scene)
 const audio = createAudio()
 const hud = createHud(world)
@@ -438,7 +442,7 @@ $("btnReset").onclick = () => {
 // --- Sun, sky and lights --------------------------------------------------------------------
 
 const sunDir = new THREE.Vector3(), cNight = new THREE.Color("#070d16")
-const v3 = new THREE.Color()
+const v3 = new THREE.Color(), v3v = new THREE.Vector3()
 const sunWarm = new THREE.Color("#ff8a3d"), sunNoon = new THREE.Color("#fff1d4"), moonC = new THREE.Color("#8fa6d8")
 let nightF = 0
 function updateSky(minutes, focus) {
@@ -454,8 +458,14 @@ function updateSky(minutes, focus) {
   const lightDir = above ? sunDir : new THREE.Vector3(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize()
   sun.color.copy(above ? sunNoon.clone().lerp(sunWarm, 1 - smooth(el / 0.4)) : moonC)
   sun.intensity = above ? 4.4 * smooth(el / 0.12) : 0.22 * nightF
-  sun.position.copy(focus).addScaledVector(lightDir, 300)
-  sun.target.position.copy(focus)
+  // Snap the shadow camera to whole texels across the light's view.
+  shadowRight.crossVectors(lightDir, Math.abs(lightDir.y) > 0.99 ? v3v.set(1, 0, 0) : v3v.set(0, 1, 0)).normalize()
+  shadowUp.crossVectors(shadowRight, lightDir).normalize()
+  const texel = (SHADOW_HALF * 2) / sun.shadow.mapSize.x
+  const r = focus.dot(shadowRight), u = focus.dot(shadowUp)
+  shadowFocus.copy(focus).addScaledVector(shadowRight, Math.round(r / texel) * texel - r).addScaledVector(shadowUp, Math.round(u / texel) * texel - u)
+  sun.position.copy(shadowFocus).addScaledVector(lightDir, 400)
+  sun.target.position.copy(shadowFocus)
   renderer.toneMappingExposure = lerp(0.72, 0.68, day)
   stars.material.opacity = smooth((nightF - 0.5) * 2) * 0.9
   stars.position.copy(camera.position)

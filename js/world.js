@@ -803,6 +803,26 @@ export function buildWorld(scene) {
   }
   const forest = createForest(scene, trees, HALF)
 
+  // Shade the ground under the trees (needle litter and canopy shadow), so forests read
+  // as forests even far beyond the real shadows.
+  {
+    const occ = new Float32Array(N * N)
+    for (const [x, , z, sc, , sp] of trees) {
+      const fx = (x + HALF) / STEP, fz = (z + HALF) / STEP, i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+      const w = sc * (sp === 3 ? 0.6 : sp === 4 ? 0.3 : 1)
+      occ[j * N + i] += w * (1 - u) * (1 - v); occ[j * N + i + 1] += w * u * (1 - v)
+      occ[(j + 1) * N + i] += w * (1 - u) * v; occ[(j + 1) * N + i + 1] += w * u * v
+    }
+    const litter = new THREE.Color("#3a3a22"), cc = new THREE.Color()
+    for (let k = 0; k < N * N; k++) {
+      if (!occ[k]) continue
+      const f = smooth(occ[k] / 1.6)
+      cc.setRGB(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]).lerp(litter, f * 0.35).multiplyScalar(1 - f * 0.4)
+      col[k * 3] = cc.r; col[k * 3 + 1] = cc.g; col[k * 3 + 2] = cc.b
+    }
+    terrain.geometry.attributes.color.needsUpdate = true
+  }
+
   // Depot beacons (blue = pick up a job here, green = deliver here).
   const beaconGeo = new THREE.CylinderGeometry(2.2, 2.2, 60, 24, 1, true).translate(0, 30, 0)
   const beacons = TOWNS.map((t) => {
