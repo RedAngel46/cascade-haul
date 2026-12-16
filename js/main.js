@@ -1,6 +1,11 @@
 import * as THREE from "three"
 import { Sky } from "three/addons/objects/Sky.js"
 import { Timer } from "three/addons/misc/Timer.js"
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js"
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js"
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
 import { TOWNS, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS } from "./truck.js"
 import { createTraffic } from "./traffic.js"
@@ -20,9 +25,40 @@ renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFSoftShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 
+// The same kind of camera as the station walk: a little bloom, warm shadows,
+// darkened corners and fine grain. The valley is still simple geometry.
+const composer = new EffectComposer(renderer)
+const filmPass = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
+  vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float time;
+    varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){
+      vec2 lens = vUv * 2.0 - 1.0;
+      float r2 = dot(lens, lens);
+      vec2 ca = lens * r2 * 0.0014;
+      vec3 col = vec3(texture2D(tDiffuse, vUv + ca).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - ca).b);
+      float luma = dot(col, vec3(0.23, 0.69, 0.08));
+      col = mix(vec3(luma), col, 0.9);
+      col += vec3(0.015, 0.022, 0.03) * (1.0 - smoothstep(0.02, 0.38, luma));
+      col *= 1.0 - 0.2 * r2;
+      float grain = hash(gl_FragCoord.xy + fract(time * 13.0) * 243.0) - 0.5;
+      col += grain * (0.018 - luma * 0.01);
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }`,
+})
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.16, 0.45, 0.84)
+
 const scene = new THREE.Scene()
-scene.fog = new THREE.Fog(0xbfd0dc, 260, 1800)
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 6000)
+scene.fog = new THREE.Fog(0xc4b7a8, 260, 1800)
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.05, 6000)
+composer.addPass(new RenderPass(scene, camera))
+composer.addPass(bloomPass)
+composer.addPass(filmPass)
+composer.addPass(new OutputPass())
 
 const sky = new Sky()
 sky.scale.setScalar(5000)
@@ -34,7 +70,7 @@ envSky.scale.setScalar(50); envScene.add(envSky)
 const pmrem = new THREE.PMREMGenerator(renderer)
 let envRT = null, envAt = -1e9
 
-const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x4a5638, 0.5)
+const hemi = new THREE.HemisphereLight(0xffe4c4, 0x5c4e38, 0.5)
 const sun = new THREE.DirectionalLight(0xffffff, 3)
 sun.castShadow = true
 sun.shadow.mapSize.set(2048, 2048)
@@ -385,8 +421,8 @@ $("btnReset").onclick = () => {
 
 // --- Sun, sky and lights --------------------------------------------------------------------
 
-const sunDir = new THREE.Vector3(), cDay = new THREE.Color("#b9c9d6"), cDusk = new THREE.Color("#d9a47c"), cNight = new THREE.Color("#0a1019")
-const sunWarm = new THREE.Color("#ffb070"), sunNoon = new THREE.Color("#fff4e2"), moonC = new THREE.Color("#8fa6d8")
+const sunDir = new THREE.Vector3(), cDay = new THREE.Color("#c9b7a4"), cDusk = new THREE.Color("#e0a06a"), cNight = new THREE.Color("#0a1019")
+const sunWarm = new THREE.Color("#ff9a4a"), sunNoon = new THREE.Color("#ffe0b8"), moonC = new THREE.Color("#8fa6d8")
 let nightF = 0
 function updateSky(minutes, focus) {
   const h = (minutes % 1440) / 60
@@ -522,12 +558,14 @@ function frame(now) {
   updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
   audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer })
   if (state.mode !== "title") hud.update(state, truck, gps)
-  renderer.render(scene, camera)
+  filmPass.uniforms.time.value = time
+  composer.render()
 }
 renderer.setAnimationLoop(frame)
 
 addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight)
+  composer.setSize(innerWidth, innerHeight)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 })
