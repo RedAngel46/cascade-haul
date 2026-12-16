@@ -215,10 +215,30 @@ function wheel(parent, x, z, spinners) {
   return pivot
 }
 
+function panelMap() {
+  const c = document.createElement("canvas"); c.width = 256; c.height = 256
+  const g = c.getContext("2d")
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 256, 256)
+  g.strokeStyle = "rgba(0,0,0,0.28)"; g.lineWidth = 3
+  g.strokeRect(10, 10, 236, 236)
+  g.beginPath()
+  g.moveTo(18, 78); g.lineTo(238, 78)
+  g.moveTo(18, 168); g.lineTo(238, 168)
+  g.moveTo(128, 18); g.lineTo(128, 238)
+  g.stroke()
+  for (let y = 28; y < 240; y += 22) for (let x = 24; x < 240; x += 104) {
+    g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.arc(x, y, 1.6, 0, 6.3); g.fill()
+  }
+  g.fillStyle = "rgba(255,255,255,0.16)"; g.fillRect(0, 0, 256, 40)
+  g.fillStyle = "rgba(0,0,0,0.12)"; g.fillRect(0, 210, 256, 46)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
+  return t
+}
+
 /** Tractor model. Origin: ground under the middle of the drive axles; +z forward. */
 export function createTruckView(color = "#8e1b1b") {
   const g = new THREE.Group()
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.25 })
+  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.35, map: panelMap() })
   const spinners = [], steer = []
   box(g, 1.0, 0.28, 8.6, MAT.dark, 0, 0.95, 2.4)
   box(g, 2.5, 0.42, 0.32, MAT.chrome, 0, 0.82, 7.36)

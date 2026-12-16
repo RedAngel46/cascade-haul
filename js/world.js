@@ -300,6 +300,77 @@ function speckle(g, w, h, base, spread, n, rnd) {
     g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2)
   }
 }
+function hex(c) {
+  const n = c.replace("#", "")
+  return [parseInt(n.slice(0, 2), 16), parseInt(n.slice(2, 4), 16), parseInt(n.slice(4, 6), 16)]
+}
+function shade(c, k) {
+  const [r, g, b] = hex(c)
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v * k)))
+  return `rgb(${f(r)},${f(g)},${f(b)})`
+}
+/** Asphalt that tiles: stones, tar seams, a worn painted dash down the middle. */
+function asphalt(g, w, h, rnd, dash) {
+  g.fillStyle = "#3c3e41"; g.fillRect(0, 0, w, h)
+  for (let i = 0; i < 18; i++) {
+    g.fillStyle = `rgba(0,0,0,${0.04 + rnd() * 0.08})`
+    g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 18 + rnd() * 40, 10 + rnd() * 22, rnd() * 3, 0, 6.3); g.fill()
+  }
+  for (let i = 0; i < 9000; i++) {
+    const k = 70 + rnd() * 50
+    g.fillStyle = `rgba(${k},${k},${k - 4},${0.25 + rnd() * 0.4})`
+    g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 1.6, 1 + rnd() * 1.6)
+  }
+  if (!dash) return
+  g.fillStyle = "#f4f1e8"; g.fillRect(w * 0.04, 0, w * 0.012, h); g.fillRect(w * 0.948, 0, w * 0.012, h)
+  g.fillStyle = "#e2b423"
+  for (let y = 10; y < h; y += 64) g.fillRect(w * 0.47, y, w * 0.055, 26)
+}
+/** One repeating bay of a wall: siding or brick, with a framed window. */
+function facade(g, w, h, base, brick, rnd) {
+  if (brick) {
+    g.fillStyle = "#6d5a52"; g.fillRect(0, 0, w, h)
+    const bh = 14, bw = 32
+    for (let row = 0, y = 0; y < h; y += bh, row++) {
+      const off = row % 2 ? bw / 2 : 0
+      for (let x = -bw; x < w; x += bw) {
+        const k = 0.82 + rnd() * 0.28
+        g.fillStyle = shade(base, k)
+        g.fillRect(x + off + 1, y + 1, bw - 2, bh - 2)
+      }
+    }
+  } else {
+    g.fillStyle = base; g.fillRect(0, 0, w, h)
+    for (let y = 0; y < h; y += 11) {
+      g.fillStyle = shade(base, 0.86 + rnd() * 0.2)
+      g.fillRect(0, y, w, 9)
+      g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(0, y + 9, w, 2)
+    }
+  }
+  const wx = w * 0.22, wy = h * 0.28, ww = w * 0.56, wh = h * 0.46
+  g.fillStyle = "#d9d4c8"; g.fillRect(wx - 6, wy - 6, ww + 12, wh + 18)
+  g.fillStyle = "#1c2830"
+  const grd = g.createLinearGradient(wx, wy, wx + ww, wy + wh)
+  grd.addColorStop(0, "#8fb4c9"); grd.addColorStop(0.45, "#24343d"); grd.addColorStop(1, "#12181c")
+  g.fillStyle = grd; g.fillRect(wx, wy, ww, wh)
+  g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = 2
+  g.beginPath(); g.moveTo(wx, wy + wh * 0.35); g.lineTo(wx + ww * 0.55, wy); g.stroke()
+  g.strokeStyle = "#efeae2"; g.lineWidth = 3
+  g.beginPath(); g.moveTo(wx + ww / 2, wy); g.lineTo(wx + ww / 2, wy + wh); g.moveTo(wx, wy + wh / 2); g.lineTo(wx + ww, wy + wh / 2); g.stroke()
+  g.fillStyle = shade(base, 0.7); g.fillRect(wx - 2, wy + wh + 6, ww + 4, 6)
+}
+function shingles(g, w, h, base) {
+  g.fillStyle = shade(base, 0.7); g.fillRect(0, 0, w, h)
+  const rh = 16, rw = 28
+  for (let row = 0, y = 0; y < h; y += rh, row++) {
+    const off = row % 2 ? rw / 2 : 0
+    for (let x = -rw; x < w; x += rw) {
+      g.fillStyle = shade(base, 0.75 + ((x + row) % 5) * 0.06)
+      g.fillRect(x + off, y, rw - 1, rh - 1)
+      g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(x + off, y + rh - 2, rw, 2)
+    }
+  }
+}
 export function signTexture(lines, { bg = "#1f6b3a", fg = "#fff", w = 512, h = 256 } = {}) {
   return canvasTex(w, h, (g) => {
     g.fillStyle = bg; g.fillRect(0, 0, w, h)
@@ -361,7 +432,7 @@ export function buildWorld(scene) {
   for (let k = 0; k < N * N; k++) { uv[k * 2] = pos[k * 3] / 24; uv[k * 2 + 1] = pos[k * 3 + 2] / 24 }
   tg.setAttribute("uv", new THREE.BufferAttribute(uv, 2))
   tg.computeVertexNormals()
-  const grain = canvasTex(256, 256, (g, w, h) => speckle(g, w, h, "#e6e6e6", 110, 9000, rng(3)))
+  const grain = canvasTex(256, 256, (g, w, h) => speckle(g, w, h, "#c8c2b0", 90, 8000, rng(3)))
   grain.wrapS = grain.wrapT = THREE.RepeatWrapping
   const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }))
   terrain.receiveShadow = true
@@ -375,11 +446,7 @@ export function buildWorld(scene) {
   scene.add(water)
 
   // Roads.
-  const roadTex = canvasTex(256, 512, (g, w, h) => {
-    speckle(g, w, h, "#3b3d40", 60, 7000, rng(5))
-    g.fillStyle = "#e9e6dc"; g.fillRect(w * 0.045, 0, w * 0.025, h); g.fillRect(w * 0.93, 0, w * 0.025, h)
-    g.fillStyle = "#e3b52b"; g.fillRect(w * 0.488, 0, w * 0.024, h * 0.32)
-  })
+  const roadTex = canvasTex(512, 512, (g, w, h) => asphalt(g, w, h, rng(5), true))
   roadTex.wrapT = THREE.RepeatWrapping
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   const shoulderMat = new THREE.MeshStandardMaterial({ color: "#8a8170", roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
@@ -412,45 +479,80 @@ export function buildWorld(scene) {
   }
 
   // Shared props.
-  const plazaTex = canvasTex(256, 256, (g, w, h) => speckle(g, w, h, "#45474a", 50, 5000, rng(9)))
+  const plazaTex = canvasTex(512, 512, (g, w, h) => asphalt(g, w, h, rng(9), false))
   plazaTex.wrapS = plazaTex.wrapT = THREE.RepeatWrapping; plazaTex.repeat.set(8, 8)
   const plazaMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
   const yardTex = canvasTex(512, 512, (g, w, h) => {
-    speckle(g, w, h, "#4b4d50", 50, 9000, rng(11))
-    g.strokeStyle = "#d8cf9a"; g.lineWidth = 5
-    for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(0, (h / 8) * i); g.lineTo(w * 0.12, (h / 8) * i); g.stroke() }
+    asphalt(g, w, h, rng(11), false)
+    g.strokeStyle = "#efe6b0"; g.lineWidth = 6
+    for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(0, (h / 8) * i); g.lineTo(w * 0.16, (h / 8) * i); g.stroke() }
   })
   const yardMat = new THREE.MeshStandardMaterial({ map: yardTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
   const curbMat = new THREE.MeshStandardMaterial({ color: "#9b9890", roughness: 0.9 })
-  const lawnMat = new THREE.MeshStandardMaterial({ color: "#4f7a35", roughness: 1 })
+  const lawnMap = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = "#3f6a32"; g.fillRect(0, 0, w, h)
+    const r = rng(13)
+    for (let i = 0; i < 4000; i++) {
+      g.strokeStyle = r() > 0.5 ? "#6d9a45" : "#2c4a22"
+      g.beginPath(); const x = r() * w, y = r() * h
+      g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 3, y - 4 - r() * 6); g.stroke()
+    }
+  })
+  lawnMap.wrapS = lawnMap.wrapT = THREE.RepeatWrapping; lawnMap.repeat.set(6, 6)
+  const lawnMat = new THREE.MeshStandardMaterial({ map: lawnMap, roughness: 1 })
   const metalMat = new THREE.MeshStandardMaterial({ color: "#5d6266", roughness: 0.5, metalness: 0.6 })
   const darkMat = new THREE.MeshStandardMaterial({ color: "#2b2d30", roughness: 0.7 })
   const bulbMat = new THREE.MeshStandardMaterial({ color: "#fff3cf", emissive: "#ffd98a", emissiveIntensity: 0 })
   night.push([bulbMat, 4])
   const signs = []
-  const barkMat = new THREE.MeshStandardMaterial({ color: "#5a3d27", roughness: 0.95, flatShading: true })
-  const townTreeMat = new THREE.MeshStandardMaterial({ color: "#2f5530", roughness: 0.9, flatShading: true })
+  const barkMap = canvasTex(128, 256, (g, w, h) => {
+    g.fillStyle = "#6a4a30"; g.fillRect(0, 0, w, h)
+    const r = rng(4)
+    for (let x = 0; x < w; x += 7) {
+      g.strokeStyle = r() > 0.5 ? "#3d2818" : "#8a6844"
+      g.beginPath(); g.moveTo(x, 0)
+      for (let y = 0; y < h; y += 16) g.lineTo(x + (r() - 0.5) * 4, y)
+      g.stroke()
+    }
+  })
+  barkMap.wrapS = barkMap.wrapT = THREE.RepeatWrapping
+  const barkMat = new THREE.MeshStandardMaterial({ map: barkMap, roughness: 0.95 })
+  const needleMap = canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = "#1e3d24"; g.fillRect(0, 0, w, h)
+    const r = rng(6)
+    for (let i = 0; i < 1800; i++) {
+      g.strokeStyle = r() > 0.45 ? "#3f6b34" : "#16301c"
+      g.beginPath(); const x = r() * w, y = r() * h
+      g.moveTo(x, y); g.lineTo(x + 2, y + 5); g.stroke()
+    }
+  })
+  needleMap.wrapS = needleMap.wrapT = THREE.RepeatWrapping
+  const townTreeMat = new THREE.MeshStandardMaterial({ map: needleMap, color: "#d5e6c8", roughness: 0.85 })
 
-  const wallTex = (base, seed) => {
+  const wallTex = (base, seed, brick) => {
     const r2 = rng(seed)
-    const map = canvasTex(256, 256, (g, w, h) => {
-      g.fillStyle = base; g.fillRect(0, 0, w, h)
-      for (let y = 0; y < h; y += 8) { g.fillStyle = "rgba(0,0,0,0.05)"; g.fillRect(0, y, w, 2) }
-      g.fillStyle = "#26323b"; g.fillRect(w * 0.3, h * 0.28, w * 0.4, h * 0.42)
-      g.strokeStyle = "#eee"; g.lineWidth = 6; g.strokeRect(w * 0.3, h * 0.28, w * 0.4, h * 0.42)
-    })
+    const map = canvasTex(256, 256, (g, w, h) => facade(g, w, h, base, brick, r2))
     const emis = canvasTex(256, 256, (g, w, h) => {
       g.fillStyle = "#000"; g.fillRect(0, 0, w, h)
-      if (r2() < 0.75) { g.fillStyle = "#ffcf7a"; g.fillRect(w * 0.3, h * 0.28, w * 0.4, h * 0.42) }
-    })
+      if (r2() < 0.72) { g.fillStyle = "#ffd59a"; g.fillRect(w * 0.22, h * 0.28, w * 0.56, h * 0.46) }
+    }, false)
     for (const t of [map, emis]) t.wrapS = t.wrapT = THREE.RepeatWrapping
-    const m = new THREE.MeshStandardMaterial({ map, emissiveMap: emis, emissive: "#ffffff", emissiveIntensity: 0, roughness: 0.85 })
-    night.push([m, 1.1])
+    const m = new THREE.MeshStandardMaterial({ map, emissiveMap: emis, emissive: "#ffffff", emissiveIntensity: 0, roughness: brick ? 0.82 : 0.72 })
+    night.push([m, 0.85])
     return m
   }
-  const walls = ["#c9b8a0", "#9fb0b8", "#d8d0c0", "#a8846a", "#7f8f78", "#c4a57a", "#b9b2a6"].map((b, i) => wallTex(b, i + 20))
-  const roofMats = ["#4a3b35", "#3e4650", "#5a3a2c", "#40453a"].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }))
-  const flatRoof = new THREE.MeshStandardMaterial({ color: "#5a5c5e", roughness: 0.95 })
+  const walls = [
+    ["#c9b8a0", false], ["#8d4a3a", true], ["#d8d0c0", false], ["#a8846a", true],
+    ["#7f8f78", false], ["#c4a57a", false], ["#b7a090", true],
+  ].map(([b, brick], i) => wallTex(b, i + 20, brick))
+  const roofMats = ["#4a3b35", "#3e4650", "#5a3a2c", "#40453a"].map((c) => {
+    const map = canvasTex(256, 256, (g, w, h) => shingles(g, w, h, c))
+    map.wrapS = map.wrapT = THREE.RepeatWrapping
+    return new THREE.MeshStandardMaterial({ map, roughness: 0.86 })
+  })
+  const flatRoofMap = canvasTex(256, 256, (g, w, h) => shingles(g, w, h, "#6a6c6e"))
+  flatRoofMap.wrapS = flatRoofMap.wrapT = THREE.RepeatWrapping
+  const flatRoof = new THREE.MeshStandardMaterial({ map: flatRoofMap, roughness: 0.9 })
 
   const boxUV = (geo, w, h, d) => {
     const uvA = geo.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]]
@@ -671,7 +773,7 @@ export function buildWorld(scene) {
   scene.add(rp, rc)
 
   // Forest: instanced conifers in chunks so off-screen chunks are culled.
-  const treeMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, flatShading: true })
+  const treeMat = new THREE.MeshStandardMaterial({ map: needleMap, color: "#ffffff", roughness: 0.85 })
   const chunks = new Map(), TC = 450
   const tr = rng(4242), tint = new THREE.Color(), v2 = new THREE.Vector3()
   for (let tries = 0; tries < 60000; tries++) {
@@ -731,8 +833,8 @@ export function buildWorld(scene) {
   }
 }
 
-/** A low-poly conifer: trunk plus three stacked cones. */
+/** A fir: trunk plus a stack of short boughs, so it is not one green triangle. */
 const TREE = {
-  trunk: new THREE.CylinderGeometry(0.22, 0.32, 3, 6).translate(0, 1.5, 0),
-  crown: mergeGeometries([[3.4, 5, 2.2], [2.7, 4.4, 4.6], [1.9, 3.6, 6.9]].map(([r, h, y]) => new THREE.ConeGeometry(r, h, 7).translate(0, y + h / 2 - 0.6, 0))),
+  trunk: new THREE.CylinderGeometry(0.18, 0.38, 3.2, 7).translate(0, 1.5, 0),
+  crown: mergeGeometries([[3.5, 1.7, 1.5], [3.15, 1.6, 2.5], [2.75, 1.5, 3.5], [2.3, 1.45, 4.45], [1.85, 1.35, 5.35], [1.4, 1.25, 6.2], [0.95, 1.15, 7.0], [0.5, 1.0, 7.7]].map(([r, h, y]) => new THREE.ConeGeometry(r, h, 8).translate(0, y + h / 2 - 0.4, 0))),
 }

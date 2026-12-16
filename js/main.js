@@ -42,18 +42,17 @@ const filmPass = new ShaderPass({
       vec2 ca = lens * r2 * 0.0014;
       vec3 col = vec3(texture2D(tDiffuse, vUv + ca).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - ca).b);
       float luma = dot(col, vec3(0.23, 0.69, 0.08));
-      col = mix(vec3(luma), col, 0.9);
-      col += vec3(0.015, 0.022, 0.03) * (1.0 - smoothstep(0.02, 0.38, luma));
-      col *= 1.0 - 0.2 * r2;
+      col = mix(vec3(luma), col, 0.96);
+      col *= 1.0 - 0.07 * r2;
       float grain = hash(gl_FragCoord.xy + fract(time * 13.0) * 243.0) - 0.5;
-      col += grain * (0.018 - luma * 0.01);
+      col += grain * (0.012 - luma * 0.006);
       gl_FragColor = vec4(max(col, 0.0), 1.0);
     }`,
 })
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.16, 0.45, 0.84)
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.05, 0.35, 0.94)
 
 const scene = new THREE.Scene()
-scene.fog = new THREE.Fog(0xc4b7a8, 260, 1800)
+scene.fog = new THREE.Fog(0x9aafc4, 400, 2600)
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.05, 6000)
 composer.addPass(new RenderPass(scene, camera))
 composer.addPass(bloomPass)
@@ -64,13 +63,14 @@ const sky = new Sky()
 sky.scale.setScalar(5000)
 scene.add(sky)
 const SU = sky.material.uniforms
-SU.turbidity.value = 4; SU.rayleigh.value = 1.3; SU.mieCoefficient.value = 0.004; SU.mieDirectionalG.value = 0.82
+sky.material.fog = false
+SU.turbidity.value = 2.2; SU.rayleigh.value = 3.1; SU.mieCoefficient.value = 0.003; SU.mieDirectionalG.value = 0.7
 const envScene = new THREE.Scene(), envSky = new THREE.Mesh(sky.geometry, sky.material)
 envSky.scale.setScalar(50); envScene.add(envSky)
 const pmrem = new THREE.PMREMGenerator(renderer)
 let envRT = null, envAt = -1e9
 
-const hemi = new THREE.HemisphereLight(0xffe4c4, 0x5c4e38, 0.5)
+const hemi = new THREE.HemisphereLight(0xc5d7ee, 0x3e4a2c, 0.45)
 const sun = new THREE.DirectionalLight(0xffffff, 3)
 sun.castShadow = true
 sun.shadow.mapSize.set(2048, 2048)
@@ -421,8 +421,8 @@ $("btnReset").onclick = () => {
 
 // --- Sun, sky and lights --------------------------------------------------------------------
 
-const sunDir = new THREE.Vector3(), cDay = new THREE.Color("#c9b7a4"), cDusk = new THREE.Color("#e0a06a"), cNight = new THREE.Color("#0a1019")
-const sunWarm = new THREE.Color("#ff9a4a"), sunNoon = new THREE.Color("#ffe0b8"), moonC = new THREE.Color("#8fa6d8")
+const sunDir = new THREE.Vector3(), cDay = new THREE.Color("#8eabC6"), cDusk = new THREE.Color("#e39a62"), cNight = new THREE.Color("#070d16")
+const sunWarm = new THREE.Color("#ff8a3d"), sunNoon = new THREE.Color("#fff1d4"), moonC = new THREE.Color("#8fa6d8")
 let nightF = 0
 function updateSky(minutes, focus) {
   const h = (minutes % 1440) / 60
@@ -433,16 +433,16 @@ function updateSky(minutes, focus) {
   nightF = 1 - day
   const dusk = day * (1 - smooth(el / 0.35))
   scene.fog.color.copy(cDay).lerp(cDusk, dusk * 0.8).lerp(cNight, nightF)
-  scene.fog.near = lerp(70, 260, day)
-  scene.fog.far = lerp(820, 1800, day)
-  hemi.intensity = lerp(0.08, 0.55, day)
+  scene.fog.near = lerp(90, 420, day)
+  scene.fog.far = lerp(1100, 3200, day)
+  hemi.intensity = lerp(0.06, 0.32, day)
   const above = el > -0.02
   const lightDir = above ? sunDir : new THREE.Vector3(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize()
   sun.color.copy(above ? sunNoon.clone().lerp(sunWarm, 1 - smooth(el / 0.4)) : moonC)
-  sun.intensity = above ? 3.2 * smooth(el / 0.12) : 0.25 * nightF
+  sun.intensity = above ? 4.4 * smooth(el / 0.12) : 0.22 * nightF
   sun.position.copy(focus).addScaledVector(lightDir, 300)
   sun.target.position.copy(focus)
-  renderer.toneMappingExposure = lerp(0.85, 0.55, day)
+  renderer.toneMappingExposure = lerp(0.72, 0.78, day)
   stars.material.opacity = smooth((nightF - 0.5) * 2) * 0.9
   stars.position.copy(camera.position)
   world.setNight(smooth((nightF - 0.2) / 0.5))
