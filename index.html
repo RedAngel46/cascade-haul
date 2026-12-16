@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cascade Haul</title>
+    <meta name="description" content="Haul freight between six towns in a misty Pacific Northwest valley. A free truck driving game in your browser." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238e1b1b'/%3E%3Crect x='5' y='12' width='14' height='9' fill='%23fff'/%3E%3Crect x='19' y='14' width='7' height='7' fill='%23fff'/%3E%3Ccircle cx='10' cy='23' r='2.5' fill='%23222'/%3E%3Ccircle cx='23' cy='23' r='2.5' fill='%23222'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+      { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="loading">Building the valley…</div>
+
+    <div id="title" class="overlay">
+      <div class="card">
+        <div class="brand">CASCADE <span>HAUL</span></div>
+        <p class="tag">Haul freight between six towns in a misty Pacific Northwest valley. Pick a job at a depot, drive it across the hills and back the trailer into the bay.</p>
+        <div class="buttons">
+          <button id="btnContinue" class="primary" hidden>Continue</button>
+          <button id="btnNew" class="primary">Start driving</button>
+        </div>
+        <div class="controls">
+          <div><kbd>W</kbd><kbd>S</kbd> or <kbd>↑</kbd><kbd>↓</kbd><span>Drive, brake, reverse</span></div>
+          <div><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
+          <div><kbd>Space</kbd><span>Parking brake</span></div>
+          <div><kbd>E</kbd><span>Freight board · deliver</span></div>
+          <div><kbd>F</kbd> <kbd>R</kbd><span>Refuel · repair</span></div>
+          <div><kbd>C</kbd><span>Camera: chase, cab, top</span></div>
+          <div><kbd>M</kbd><span>Map</span></div>
+          <div><kbd>H</kbd><span>Horn</span></div>
+          <div><kbd>Drag</kbd><span>Look around · wheel to zoom</span></div>
+          <div><kbd>Esc</kbd><span>Menu</span></div>
+        </div>
+        <p class="small">Keyboard and mouse on a computer. Your progress saves in this browser.</p>
+      </div>
+    </div>
+
+    <div id="hud" hidden>
+      <div id="status">
+        <div class="row"><span id="money"></span><span id="clock"></span></div>
+        <div id="job"></div>
+      </div>
+      <canvas id="minimap" width="440" height="440"></canvas>
+      <canvas id="gauge" width="560" height="300"></canvas>
+      <div id="prompt"></div>
+      <div id="toast"></div>
+    </div>
+
+    <div id="jobs" class="panel"></div>
+    <div id="summary" class="panel"></div>
+    <canvas id="bigmap"></canvas>
+
+    <div id="pause" class="overlay" hidden>
+      <div class="card narrow">
+        <div class="brand small-brand">Paused</div>
+        <div class="buttons column">
+          <button id="btnResume" class="primary">Resume</button>
+          <button id="btnTow">Tow to the nearest depot (€400)</button>
+          <button id="btnMute">Sound: on</button>
+          <button id="btnReset">Start a new career</button>
+        </div>
+        <p class="small">W/S drive · A/D steer · Space parking brake · E freight board &amp; deliver · F refuel · R repair · C camera · M map · H horn</p>
+      </div>
+    </div>
+
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

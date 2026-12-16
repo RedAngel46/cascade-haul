@@ -1,0 +1,436 @@
+import * as THREE from "three"
+import { Sky } from "three/addons/objects/Sky.js"
+import { Timer } from "three/addons/misc/Timer.js"
+import { TOWNS, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
+import { createTruck, createTruckView, createTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS } from "./truck.js"
+import { createTraffic } from "./traffic.js"
+import { createAudio } from "./audio.js"
+import { createHud, money, clock } from "./hud.js"
+
+const SAVE_KEY = "cascade-haul-v1", FUEL_PRICE = 1.8, REPAIR_PRICE = 35, TOW_PRICE = 400
+const $ = (id) => document.getElementById(id)
+
+// --- Renderer, scene, sky ------------------------------------------------------------
+
+const renderer = new THREE.WebGLRenderer({ canvas: $("c"), antialias: true, powerPreference: "high-performance" })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.setSize(innerWidth, innerHeight)
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+
+const scene = new THREE.Scene()
+scene.fog = new THREE.Fog(0xbfd0dc, 260, 1800)
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 6000)
+
+const sky = new Sky()
+sky.scale.setScalar(5000)
+scene.add(sky)
+const SU = sky.material.uniforms
+SU.turbidity.value = 4; SU.rayleigh.value = 1.3; SU.mieCoefficient.value = 0.004; SU.mieDirectionalG.value = 0.82
+const envScene = new THREE.Scene(), envSky = new THREE.Mesh(sky.geometry, sky.material)
+envSky.scale.setScalar(50); envScene.add(envSky)
+const pmrem = new THREE.PMREMGenerator(renderer)
+let envRT = null, envAt = -1e9
+
+const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x4a5638, 0.5)
+const sun = new THREE.DirectionalLight(0xffffff, 3)
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 700 })
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04
+scene.add(hemi, sun, sun.target)
+
+const stars = (() => {
+  const r = rng(8), p = []
+  for (let i = 0; i < 1600; i++) {
+    const a = r() * Math.PI * 2, e = Math.asin(0.05 + r() * 0.95)
+    p.push(Math.cos(a) * Math.cos(e) * 4000, Math.sin(e) * 4000, Math.sin(a) * Math.cos(e) * 4000)
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3))
+  const m = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }))
+  scene.add(m)
+  return m
+})()
+
+const world = buildWorld(scene)
+const traffic = createTraffic(scene)
+const audio = createAudio()
+const hud = createHud(world)
+
+// --- Game state ------------------------------------------------------------------------
+
+function yardPose(ti) {
+  const Y = TOWNS[ti].yard
+  return { x: Y.cx + Y.ux * 2, z: Y.cz + Y.uz * 2, heading: Math.atan2(-Y.ux, -Y.uz) }
+}
+
+const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, job: null, showMap: false, cam: 0, lowFuelWarned: false }
+let truck, view = createTruckView(), trailerView = null
+scene.add(view.group)
+
+function newTruck(ti) {
+  const p = yardPose(ti)
+  truck = createTruck(p.x, p.z, p.heading)
+  truck.y = groundAt(p.x, p.z).y
+}
+newTruck(0)
+
+function loadSave() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) } catch { return null } }
+function save() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown,
+      odo: truck.odo, fuel: truck.fuel, damage: truck.damage }))
+  } catch { /* private mode: play without saving */ }
+}
+
+function setTrailer(cargo) {
+  if (trailerView) { scene.remove(trailerView.group); trailerView = null }
+  truck.trailer = null
+  if (cargo) { attachTrailer(truck, cargo); trailerView = createTrailerView(cargo); scene.add(trailerView.group) }
+}
+
+function moveTo(ti) {
+  const p = yardPose(ti), cargo = truck.trailer && truck.trailer.cargo
+  Object.assign(truck, { x: p.x, z: p.z, heading: p.heading, speed: 0, steer: 0 })
+  truck.y = groundAt(p.x, p.z).y
+  setTrailer(cargo)
+}
+
+// --- Jobs ---------------------------------------------------------------------------------
+
+function makeJobs(from) {
+  const r = rng(Math.floor(state.minutes / 60) * 131 + from * 37 + state.deliveries * 7)
+  const dests = TOWNS.map((_, i) => i).filter((i) => i !== from)
+  const jobs = []
+  for (let k = 0; k < 4; k++) {
+    const to = dests.splice(Math.floor(r() * dests.length), 1)[0]
+    const cargo = CARGO[Math.floor(r() * CARGO.length)], dist = DIST[from][to]
+    jobs.push({ from, to, cargo, dist,
+      pay: Math.round(((400 + dist * 0.85) * cargo.rate) / 10) * 10,
+      due: Math.ceil((state.minutes + (dist / 16) * 1.5 + 25) / 5) * 5 })
+  }
+  return jobs
+}
+
+function openJobs(ti) {
+  state.mode = "jobs"
+  const jobs = makeJobs(ti)
+  state.offers = jobs
+  hud.showJobs(TOWNS[ti], jobs, acceptJob, closeJobs)
+  audio.chime([520])
+}
+function closeJobs() { hud.hideJobs(); state.mode = "drive" }
+
+function acceptJob(j) {
+  hud.hideJobs()
+  state.job = { ...j, damage0: truck.damage }
+  moveTo(j.from)
+  setTrailer(j.cargo)
+  state.mode = "drive"
+  hud.toast(`<b>${j.cargo.name}</b> hitched. Deliver to <b>${TOWNS[j.to].name}</b> by ${clock(j.due)}`, 4500)
+  audio.chime([440, 660])
+}
+
+function deliver() {
+  const j = state.job, late = state.minutes > j.due
+  const dmg = clamp(truck.damage - j.damage0, 0, 100) * (j.cargo.fragile ? 2 : 1)
+  const latePen = late ? Math.round(j.pay * 0.3) : 0, dmgPen = Math.round(j.pay * Math.min(1, dmg / 100))
+  const bonus = late ? 0 : Math.round(j.pay * 0.1), net = j.pay - latePen - dmgPen + bonus
+  state.money += net; state.deliveries++; state.lastTown = j.to; state.job = null
+  setTrailer(null)
+  save()
+  audio.chime([523, 659, 784, 1046], 0.1)
+  hud.summary(`<h2>Delivered!</h2><p>${j.cargo.name} to ${TOWNS[j.to].name}</p>
+    <table><tr><td>Freight pay</td><td>${money(j.pay)}</td></tr>
+    ${bonus ? `<tr><td>On-time bonus</td><td>+${money(bonus)}</td></tr>` : ""}
+    ${latePen ? `<tr><td>Late</td><td>−${money(latePen)}</td></tr>` : ""}
+    ${dmgPen ? `<tr><td>Cargo damage</td><td>−${money(dmgPen)}</td></tr>` : ""}
+    <tr class="total"><td>You earned</td><td>${money(net)}</td></tr></table>
+    <p class="sub">Delivery #${state.deliveries} · Balance ${money(state.money)}</p>`)
+}
+
+// --- Input --------------------------------------------------------------------------------
+
+const keys = new Set()
+const input = { throttle: 0, reverse: 0, steer: 0, handbrake: false }
+addEventListener("keydown", (e) => {
+  if (e.repeat) return
+  keys.add(e.code)
+  if (state.mode === "title") return
+  if (state.mode === "jobs") {
+    if (/^Digit[1-4]$/.test(e.code)) acceptJob(state.offers[+e.code.slice(5) - 1])
+    if (e.code === "Escape" || e.code === "KeyE") closeJobs()
+    return
+  }
+  if (e.code === "Escape" || e.code === "KeyP") return togglePause()
+  if (state.mode !== "drive") return
+  if (e.code === "KeyC") { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
+  if (e.code === "KeyM") state.showMap = !state.showMap
+  if (e.code === "KeyH") audio.horn(true)
+  if (e.code === "KeyE") act("E")
+  if (e.code === "KeyF") act("F")
+  if (e.code === "KeyR") act("R")
+  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault()
+})
+addEventListener("keyup", (e) => { keys.delete(e.code); if (e.code === "KeyH") audio.horn(false) })
+addEventListener("blur", () => { keys.clear(); audio.horn(false) })
+
+let orbitYaw = 0, orbitPitch = 0, zoom = 1, dragging = false, lastDrag = 0
+$("c").addEventListener("pointerdown", (e) => { dragging = true; $("c").setPointerCapture(e.pointerId) })
+$("c").addEventListener("pointerup", () => { dragging = false; lastDrag = performance.now() })
+$("c").addEventListener("pointermove", (e) => {
+  if (!dragging) return
+  orbitYaw -= e.movementX * 0.006
+  orbitPitch = clamp(orbitPitch - e.movementY * 0.004, -0.6, 0.9)
+  lastDrag = performance.now()
+})
+addEventListener("wheel", (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.2) }, { passive: true })
+
+function readInput() {
+  const k = (...c) => c.some((x) => keys.has(x))
+  input.throttle = k("KeyW", "ArrowUp") ? 1 : 0
+  input.reverse = k("KeyS", "ArrowDown") ? 1 : 0
+  input.steer = (k("KeyA", "ArrowLeft") ? 1 : 0) - (k("KeyD", "ArrowRight") ? 1 : 0)
+  input.handbrake = k("Space")
+}
+
+// --- Context actions at depots and pumps -----------------------------------------------
+
+function context() {
+  const ti = townAt(truck.x, truck.z, 170), t = ti >= 0 ? TOWNS[ti] : null
+  const slow = Math.abs(truck.speed) < 0.7
+  const c = { ti, slow, inYard: false, atPump: false, canDeliver: false, atDest: false }
+  if (!t) return c
+  c.inYard = inRect(t.yard, truck.x, truck.z, 2)
+  c.atPump = inRect(t.fuel, truck.x, truck.z, 1)
+  if (state.job && ti === state.job.to && truck.trailer) {
+    c.atDest = true
+    const h = hitchOf(truck), tr = truck.trailer
+    c.canDeliver = inRect(t.bay, h.x - Math.sin(tr.heading) * 7.15, h.z - Math.cos(tr.heading) * 7.15, 1.5)
+  }
+  return c
+}
+function act(key) {
+  const c = context()
+  const relevant = key === "E" ? c.canDeliver || c.inYard || c.atDest : key === "F" ? c.atPump : c.inYard
+  if (!relevant) return
+  if (!c.slow) return hud.toast("Stop the truck first", 1500)
+  if (key === "E" && c.canDeliver) return deliver()
+  if (key === "E" && c.inYard && !state.job) return openJobs(c.ti)
+  if (key === "E" && c.atDest) return hud.toast("Park the whole trailer inside the green bay", 2200)
+  if (key === "F" && c.atPump) {
+    const litres = TANK - truck.fuel, cost = litres * FUEL_PRICE
+    if (litres < 1) return hud.toast("The tank is full", 1500)
+    truck.fuel = TANK; state.money -= cost; state.lowFuelWarned = false; save()
+    audio.chime([700, 700], 0.15)
+    return hud.toast(`Filled up ${Math.round(litres)} L for ${money(cost)}`)
+  }
+  if (key === "R" && c.inYard && truck.damage >= 1) {
+    const cost = Math.round(truck.damage) * REPAIR_PRICE
+    truck.damage = 0; if (state.job) state.job.damage0 = 0
+    state.money -= cost; save()
+    return hud.toast(`Truck repaired for ${money(cost)}`)
+  }
+}
+function prompts(c) {
+  const p = []
+  const k = (key, text) => (c.slow ? `<kbd>${key}</kbd> ${text}` : text)
+  if (c.canDeliver) p.push(k("E", "Deliver cargo"))
+  else if (c.atDest && c.inYard) p.push("Park the trailer in the green bay")
+  else if (c.inYard && !state.job) p.push(k("E", "Freight board"))
+  if (c.atPump && truck.fuel < TANK - 1) p.push(k("F", `Fill up (${money((TANK - truck.fuel) * FUEL_PRICE)})`))
+  if (c.inYard && truck.damage >= 1) p.push(k("R", `Repair (${money(Math.round(truck.damage) * REPAIR_PRICE)})`))
+  if (!c.slow && p.length) p.push("<span class='dim'>stop to use</span>")
+  return p.join("<span class='sep'></span>")
+}
+
+// --- Menus --------------------------------------------------------------------------------
+
+function startGame(fromSave) {
+  audio.start()
+  const s = fromSave && loadSave()
+  if (s) {
+    Object.assign(state, { money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown })
+    newTruck(s.lastTown || 0)
+    Object.assign(truck, { odo: s.odo || 0, fuel: s.fuel ?? TANK, damage: s.damage || 0 })
+  } else {
+    Object.assign(state, { money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, job: null })
+    newTruck(0)
+  }
+  setTrailer(null)
+  state.job = null
+  state.mode = "drive"
+  $("title").hidden = true
+  $("hud").hidden = false
+  hud.toast(`Welcome to <b>${TOWNS[truck ? state.lastTown : 0].name}</b>. You're in the depot yard: press <kbd>E</kbd> for the freight board`, 6000)
+  save()
+}
+function togglePause() {
+  if (state.mode === "drive") { state.mode = "paused"; $("pause").hidden = false; audio.horn(false) }
+  else if (state.mode === "paused") { state.mode = "drive"; $("pause").hidden = true }
+}
+$("btnNew").onclick = () => startGame(false)
+$("btnContinue").onclick = () => startGame(true)
+$("btnResume").onclick = togglePause
+$("btnTow").onclick = () => {
+  const ti = townAt(truck.x, truck.z, 1e6)
+  moveTo(ti)
+  truck.fuel = Math.max(truck.fuel, TANK * 0.25)
+  state.money -= TOW_PRICE
+  save()
+  togglePause()
+  hud.toast(`Towed to ${TOWNS[ti].name} for ${money(TOW_PRICE)}`)
+}
+$("btnMute").onclick = () => { $("btnMute").textContent = audio.toggleMute() ? "Sound: off" : "Sound: on" }
+$("btnReset").onclick = () => {
+  if (!confirm("Start a new career? Your money and deliveries will be reset.")) return
+  try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
+  $("pause").hidden = true
+  startGame(false)
+}
+{
+  const s = loadSave()
+  if (s && s.deliveries > 0) { $("btnContinue").hidden = false; $("btnContinue").textContent = `Continue · ${money(s.money)} · ${s.deliveries} deliveries` }
+}
+
+// --- Sun, sky and lights --------------------------------------------------------------------
+
+const sunDir = new THREE.Vector3(), cDay = new THREE.Color("#b9c9d6"), cDusk = new THREE.Color("#d9a47c"), cNight = new THREE.Color("#0a1019")
+const sunWarm = new THREE.Color("#ffb070"), sunNoon = new THREE.Color("#fff4e2"), moonC = new THREE.Color("#8fa6d8")
+let nightF = 0
+function updateSky(minutes, focus) {
+  const h = (minutes % 1440) / 60
+  const el = Math.sin(((h - 6) / 12) * Math.PI) * 1.05, az = ((h - 6) / 12) * Math.PI
+  sunDir.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el) * 0.8 + 0.25).normalize()
+  SU.sunPosition.value.copy(sunDir)
+  const day = smooth((el + 0.06) / 0.3)
+  nightF = 1 - day
+  const dusk = day * (1 - smooth(el / 0.35))
+  scene.fog.color.copy(cDay).lerp(cDusk, dusk * 0.8).lerp(cNight, nightF)
+  hemi.intensity = lerp(0.06, 0.55, day)
+  const above = el > -0.02
+  const lightDir = above ? sunDir : new THREE.Vector3(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize()
+  sun.color.copy(above ? sunNoon.clone().lerp(sunWarm, 1 - smooth(el / 0.4)) : moonC)
+  sun.intensity = above ? 3.2 * smooth(el / 0.12) : 0.25 * nightF
+  sun.position.copy(focus).addScaledVector(lightDir, 300)
+  sun.target.position.copy(focus)
+  renderer.toneMappingExposure = lerp(0.85, 0.55, day)
+  stars.material.opacity = smooth((nightF - 0.5) * 2) * 0.9
+  stars.position.copy(camera.position)
+  world.setNight(smooth((nightF - 0.2) / 0.5))
+  const lights = smooth((nightF - 0.25) / 0.3)
+  view.beam.intensity = lights * 260
+  LIGHT_MATS.head.emissiveIntensity = lerp(0.2, 3.5, lights)
+  LIGHT_MATS.tail.emissiveIntensity = lerp(0.3, 2.6, lights)
+  LIGHT_MATS.amber.emissiveIntensity = lerp(0.3, 2.4, lights)
+  if (Math.abs(minutes - envAt) > 12) {
+    envAt = minutes
+    const old = envRT
+    envRT = pmrem.fromScene(envScene, 0, 0.1, 100)
+    scene.environment = envRT.texture
+    if (old) old.dispose()
+  }
+}
+
+// --- Camera ------------------------------------------------------------------------------------
+
+let camYaw = 0, shake = 0
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0)
+const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
+function updateCamera(dt, time) {
+  const t = truck, fx = Math.sin(t.heading), fz = Math.cos(t.heading)
+  view.inside.visible = state.mode !== "title" && state.cam === 1
+  camera.up.copy(UP)
+  if (state.mode === "title") {
+    const a = time * 0.06
+    camera.position.set(t.x + Math.cos(a) * 22, t.y + 6.5, t.z + Math.sin(a) * 22)
+    camera.lookAt(t.x + fx * 3, t.y + 2.2, t.z + fz * 3)
+    return
+  }
+  if (!dragging && performance.now() - lastDrag > 1800) { orbitYaw *= Math.exp(-dt * 1.2); orbitPitch *= Math.exp(-dt * 1.2) }
+  if (state.cam === 0) {
+    camYaw = lerpAngle(camYaw, t.heading, 1 - Math.exp(-dt * (t.trailer ? 2.2 : 3.2)))
+    const yaw = camYaw + orbitYaw, dist = (t.trailer ? 25 : 13) * zoom, height = (t.trailer ? 7.5 : 4.8) * zoom
+    v1.set(t.x + fx * 3, t.y + 2.6, t.z + fz * 3)
+    const cp = Math.cos(orbitPitch)
+    camera.position.set(v1.x - Math.sin(yaw) * dist * cp, v1.y + height + Math.sin(orbitPitch) * dist, v1.z - Math.cos(yaw) * dist * cp)
+    camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z).y + 1.5)
+    camera.lookAt(v1.x, v1.y + 1.2, v1.z)
+  } else if (state.cam === 1) {
+    view.group.updateMatrixWorld()
+    const eye = view.group.localToWorld(v1.set(0.55, 2.92, 3.75))
+    const look = view.group.localToWorld(v2.set(0.55 + Math.sin(orbitYaw) * Math.cos(orbitPitch), 2.86 + Math.sin(orbitPitch), 3.75 + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
+    camera.position.copy(eye)
+    camera.up.set(0, 1, 0).applyQuaternion(view.group.quaternion)
+    camera.lookAt(look)
+  } else {
+    const mid = t.trailer ? 6 : 2
+    v1.set(t.x - fx * mid, t.y, t.z - fz * mid)
+    camera.position.set(v1.x, v1.y + 48 * zoom, v1.z)
+    camera.up.set(fx, 0, fz)
+    camera.lookAt(v1)
+  }
+  if (shake > 0) { shake = Math.max(0, shake - dt * 2); camera.position.x += (Math.random() - 0.5) * shake * 0.3; camera.position.y += (Math.random() - 0.5) * shake * 0.3 }
+  if (state.cam !== 1 && !truck.paved && Math.abs(truck.speed) > 3) camera.position.y += (Math.random() - 0.5) * 0.06
+}
+
+// --- Main loop ----------------------------------------------------------------------------------
+
+let gps = null, gpsTimer = 0, hurtTimer = 0, saveTimer = 0
+const timer = new Timer()
+function frame(now) {
+  timer.update(now)
+  const dt = Math.min(timer.getDelta(), 1 / 20), time = timer.getElapsed()
+  if (state.mode === "drive") {
+    readInput()
+    for (let i = 0; i < 2; i++) stepTruck(truck, input, dt / 2, world.blockedAt)
+    state.minutes += dt
+    hurtTimer -= dt
+    if (truck.impact > 2 && hurtTimer <= 0) { hurtTimer = 0.8; shake = Math.min(1.5, truck.impact * 0.12); audio.bump(truck.impact); hud.toast(`Crash! Damage ${Math.round(truck.damage)}%`, 1600) }
+    const hits = traffic.update(dt, truck, hullPoints(truck))
+    for (const car of hits) {
+      const rel = Math.abs(truck.speed) + car.v * 0.5 + 2
+      truck.damage = Math.min(100, truck.damage + rel * 0.6)
+      truck.speed *= 0.5
+      shake = 1; audio.bump(rel)
+      hud.toast(`Collision with traffic! Damage ${Math.round(truck.damage)}%`, 1800)
+    }
+    if (truck.fuel < TANK * 0.15 && !state.lowFuelWarned) { state.lowFuelWarned = true; hud.toast("Fuel low: stop at a diesel station in any town (<kbd>F</kbd>)", 5000) }
+    if (truck.fuel <= 0 && Math.abs(truck.speed) < 0.1 && !state.emptyWarned) { state.emptyWarned = true; hud.toast("Out of fuel. Press <kbd>Esc</kbd> to call a tow truck.", 6000) }
+    if (truck.fuel > 0) state.emptyWarned = false
+    gpsTimer -= dt
+    if (gpsTimer <= 0) { gpsTimer = 0.25; gps = state.job ? route(truck.x, truck.z, state.job.to) : null }
+    hud.prompt(prompts(context()))
+    saveTimer += dt
+    if (saveTimer > 20) { saveTimer = 0; save() }
+  } else if (state.mode === "title") {
+    traffic.update(dt, truck, hullPoints(truck))
+  }
+  syncTruckView(view, truck, trailerView)
+  // Beacons: blue over every depot when you need work, green over your destination.
+  world.beacons.forEach((b, i) => {
+    const dest = state.job && state.job.to === i
+    b.beam.visible = !state.job || dest
+    b.beam.material.color.set(dest ? "#4dff88" : "#3da9ff")
+    b.beam.material.opacity = 0.12 + Math.sin(time * 2) * 0.04
+    b.fill.visible = !!dest
+  })
+  updateCamera(dt, time)
+  updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
+  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake })
+  if (state.mode !== "title") hud.update(state, truck, gps)
+  renderer.render(scene, camera)
+}
+renderer.setAnimationLoop(frame)
+
+addEventListener("resize", () => {
+  renderer.setSize(innerWidth, innerHeight)
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+})
+$("loading").hidden = true
+
+// Hooks for the automated smoke test (tests/smoke.mjs).
+window.__haul = { state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic,
+  drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) } }

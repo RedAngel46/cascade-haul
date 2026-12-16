@@ -1,0 +1,722 @@
+// The valley: terrain, towns, roads, depots, fuel stations and forest.
+// Everything is seeded, so every load builds the same world.
+import * as THREE from "three"
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
+
+export const SIZE = 3600, SEG = 360, HALF = SIZE / 2, STEP = SIZE / SEG
+export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 10
+
+export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
+export const lerp = (a, b, t) => a + (b - a) * t
+export const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t) }
+export function rng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// --- Noise -------------------------------------------------------------------
+
+function hash(x, z) { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s) }
+function vnoise(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi
+  const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf)
+  const a = hash(xi, zi), b = hash(xi + 1, zi), c = hash(xi, zi + 1), d = hash(xi + 1, zi + 1)
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+export function fbm(x, z, oct = 4) {
+  let s = 0, amp = 0.5, f = 1
+  for (let i = 0; i < oct; i++) { s += vnoise(x * f, z * f) * amp; amp *= 0.5; f *= 2.03 }
+  return s
+}
+
+export const LAKE = { x: 1000, z: 1180, r: 290 }
+
+function natural(x, z) {
+  let h = (fbm(x * 0.0021, z * 0.0021) - 0.5) * 56 + (fbm(x * 0.011 + 9, z * 0.011 - 4) - 0.5) * 9
+  const edge = Math.max(Math.abs(x), Math.abs(z))
+  h += smooth((edge - 1380) / 340) * (120 + 170 * fbm(x * 0.0035 + 30, z * 0.0035 - 11))
+  const a = Math.atan2(z - LAKE.z, x - LAKE.x)
+  const dl = Math.hypot(x - LAKE.x, z - LAKE.z) - (LAKE.r + 30 * Math.sin(a * 3))
+  return lerp(h, WATER - 9, smooth(1 - dl / 140))
+}
+
+// --- Towns and roads ----------------------------------------------------------
+
+export const TOWNS = [
+  { name: "Pinecrest", x: 0, z: 0, depot: "Pinecrest Timber Co." },
+  { name: "Riverbend", x: 980, z: -420, depot: "Riverbend Paper Mill" },
+  { name: "Fernridge", x: 1280, z: 430, depot: "Fernridge Orchards" },
+  { name: "Millport", x: 600, z: 900, depot: "Millport Harbor Freight" },
+  { name: "Granite Pass", x: -820, z: 660, depot: "Granite Steel Works" },
+  { name: "Cedar Hollow", x: -700, z: -880, depot: "Cedar Hollow Dairy" },
+]
+const LINKS = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [4, 3], [0, 5], [5, 1]]
+
+for (const t of TOWNS) {
+  let s = 0, n = 0
+  for (let r = 0; r <= 90; r += 30) for (let a = 0; a < 6.28; a += 0.8) { s += natural(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r); n++ }
+  t.y = Math.max(WATER + 3, s / n)
+}
+
+const R = rng(1216)
+const GRADE = 0.065
+
+export const EDGES = LINKS.map(([a, b]) => {
+  const A = TOWNS[a], B = TOWNS[b]
+  const dx = B.x - A.x, dz = B.z - A.z, L = Math.hypot(dx, dz), nx = -dz / L, nz = dx / L
+  const ctrl = [new THREE.Vector3(A.x, 0, A.z)]
+  for (const f of [0.25, 0.5, 0.75]) {
+    const off = (R() - 0.5) * 150
+    ctrl.push(new THREE.Vector3(A.x + dx * f + nx * off, 0, A.z + dz * f + nz * off))
+  }
+  ctrl.push(new THREE.Vector3(B.x, 0, B.z))
+  const curve = new THREE.CatmullRomCurve3(ctrl, false, "centripetal")
+  const n = Math.ceil(curve.getLength() / 4)
+  const pts = curve.getSpacedPoints(n).map((p) => ({ x: p.x, z: p.z, y: natural(p.x, p.z) }))
+  const cum = [0]
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+  const len = cum[cum.length - 1]
+  // Smooth the profile, pin the ends to the town squares, keep it above water, then cap the grade.
+  for (let pass = 0; pass < 4; pass++) {
+    const ys = pts.map((p) => p.y)
+    for (let i = 0; i < pts.length; i++) {
+      let s = 0, c = 0
+      for (let k = Math.max(0, i - 15); k <= Math.min(pts.length - 1, i + 15); k++) { s += ys[k]; c++ }
+      pts[i].y = s / c
+    }
+  }
+  const pinned = (i) => cum[i] < HUB_R + 4 || len - cum[i] < HUB_R + 4
+  for (let i = 0; i < pts.length; i++) {
+    const wA = smooth(1 - (cum[i] - HUB_R) / 160), wB = smooth(1 - (len - cum[i] - HUB_R) / 160)
+    pts[i].y = Math.max(WATER + 2.5, lerp(lerp(pts[i].y, B.y, wB), A.y, wA))
+    if (pinned(i)) pts[i].y = cum[i] < len / 2 ? A.y : B.y
+  }
+  for (let it = 0; it < 6; it++) {
+    for (let i = 1; i < pts.length; i++) if (!pinned(i)) { const g = GRADE * (cum[i] - cum[i - 1]); pts[i].y = clamp(pts[i].y, pts[i - 1].y - g, pts[i - 1].y + g) }
+    for (let i = pts.length - 2; i >= 0; i--) if (!pinned(i)) { const g = GRADE * (cum[i + 1] - cum[i]); pts[i].y = clamp(pts[i].y, pts[i + 1].y - g, pts[i + 1].y + g) }
+  }
+  return { a, b, pts, cum, len }
+})
+
+/** Point on an edge at distance s from its start, with its unit tangent. */
+export function edgePoint(e, s) {
+  const { pts, cum } = EDGES[e]
+  s = clamp(s, 0, cum[cum.length - 1])
+  let lo = 0, hi = cum.length - 1
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m }
+  const p = pts[lo], q = pts[hi], seg = cum[hi] - cum[lo] || 1, t = (s - cum[lo]) / seg
+  const tx = (q.x - p.x) / seg, tz = (q.z - p.z) / seg
+  return { x: lerp(p.x, q.x, t), y: lerp(p.y, q.y, t), z: lerp(p.z, q.z, t), tx, tz }
+}
+
+// Spatial grid of road segments for fast "nearest road" queries.
+const CELL = 40, GN = Math.ceil(SIZE / CELL)
+const roadGrid = new Map()
+EDGES.forEach((E, e) => {
+  for (let i = 0; i < E.pts.length - 1; i++) {
+    const p = E.pts[i], q = E.pts[i + 1]
+    const x0 = Math.floor((Math.min(p.x, q.x) + HALF) / CELL), x1 = Math.floor((Math.max(p.x, q.x) + HALF) / CELL)
+    const z0 = Math.floor((Math.min(p.z, q.z) + HALF) / CELL), z1 = Math.floor((Math.max(p.z, q.z) + HALF) / CELL)
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      const k = cz * GN + cx
+      if (!roadGrid.has(k)) roadGrid.set(k, [])
+      roadGrid.get(k).push(e, i)
+    }
+  }
+})
+
+export function nearestRoad(x, z, maxD = 60) {
+  const r = Math.ceil(maxD / CELL), cx = Math.floor((x + HALF) / CELL), cz = Math.floor((z + HALF) / CELL)
+  let bd = maxD * maxD, be = -1, bi = 0, bt = 0
+  for (let j = cz - r; j <= cz + r; j++) for (let i = cx - r; i <= cx + r; i++) {
+    const list = roadGrid.get(j * GN + i)
+    if (!list) continue
+    for (let k = 0; k < list.length; k += 2) {
+      const E = EDGES[list[k]], p = E.pts[list[k + 1]], q = E.pts[list[k + 1] + 1]
+      const sx = q.x - p.x, sz = q.z - p.z, l2 = sx * sx + sz * sz
+      const t = clamp(((x - p.x) * sx + (z - p.z) * sz) / l2, 0, 1)
+      const dx = x - p.x - sx * t, dz = z - p.z - sz * t, d2 = dx * dx + dz * dz
+      if (d2 < bd) { bd = d2; be = list[k]; bi = list[k + 1]; bt = t }
+    }
+  }
+  if (be < 0) return null
+  const E = EDGES[be], p = E.pts[bi], q = E.pts[bi + 1]
+  return { d: Math.sqrt(bd), e: be, i: bi, y: lerp(p.y, q.y, bt), s: lerp(E.cum[bi], E.cum[bi + 1], bt) }
+}
+
+// --- Town layout: depot yard, fuel pad, buildings -----------------------------
+
+function rect(t, angle, radius, hu, hv) {
+  const ux = Math.cos(angle), uz = Math.sin(angle)
+  return { cx: t.x + ux * radius, cz: t.z + uz * radius, ux, uz, hu, hv, angle }
+}
+export function inRect(r, x, z, pad = 0) {
+  const dx = x - r.cx, dz = z - r.cz
+  return Math.abs(dx * r.ux + dz * r.uz) < r.hu + pad && Math.abs(-dx * r.uz + dz * r.ux) < r.hv + pad
+}
+const wrapA = (a) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
+
+TOWNS.forEach((t, ti) => {
+  t.roads = []
+  EDGES.forEach((E, e) => {
+    if (E.a !== ti && E.b !== ti) return
+    const p = edgePoint(e, E.a === ti ? 70 : E.len - 70)
+    t.roads.push({ e, atStart: E.a === ti, angle: wrapA(Math.atan2(p.z - t.z, p.x - t.x)), to: E.a === ti ? E.b : E.a })
+  })
+  const biggestGap = (angles) => {
+    const s = [...angles].sort((a, b) => a - b)
+    let best = 0, at = 0
+    s.forEach((a, i) => { const nx = i + 1 < s.length ? s[i + 1] : s[0] + Math.PI * 2; if (nx - a > best) { best = nx - a; at = a + (nx - a) / 2 } })
+    return wrapA(at)
+  }
+  const depotA = biggestGap(t.roads.map((r) => r.angle))
+  const fuelA = biggestGap([...t.roads.map((r) => r.angle), depotA])
+  t.yard = rect(t, depotA, HUB_R + 28, 28, 22)
+  t.bay = rect(t, depotA, HUB_R + 42, 11, 4.5)
+  t.warehouse = rect(t, depotA, HUB_R + 56 + 11, 10, 24)
+  t.fuel = rect(t, fuelA, HUB_R + 15, 14, 15)
+})
+
+export function townAt(x, z, radius = 140) {
+  let best = -1, bd = radius * radius
+  TOWNS.forEach((t, i) => { const d = (x - t.x) ** 2 + (z - t.z) ** 2; if (d < bd) { bd = d; best = i } })
+  return best
+}
+
+// --- Terrain heights ------------------------------------------------------------
+
+const N = SEG + 1
+export const heights = new Float32Array(N * N)
+{
+  const rd = new Float32Array(N * N).fill(1e9), ry = new Float32Array(N * N)
+  for (const E of EDGES) for (let i = 0; i < E.pts.length - 1; i++) {
+    const p = E.pts[i], q = E.pts[i + 1], sx = q.x - p.x, sz = q.z - p.z, l2 = sx * sx + sz * sz
+    const i0 = Math.max(0, Math.floor((Math.min(p.x, q.x) - 50 + HALF) / STEP)), i1 = Math.min(SEG, Math.ceil((Math.max(p.x, q.x) + 50 + HALF) / STEP))
+    const j0 = Math.max(0, Math.floor((Math.min(p.z, q.z) - 50 + HALF) / STEP)), j1 = Math.min(SEG, Math.ceil((Math.max(p.z, q.z) + 50 + HALF) / STEP))
+    for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
+      const x = -HALF + ii * STEP, z = -HALF + j * STEP
+      const t = clamp(((x - p.x) * sx + (z - p.z) * sz) / l2, 0, 1)
+      const d = Math.hypot(x - p.x - sx * t, z - p.z - sz * t), k = j * N + ii
+      if (d < rd[k]) { rd[k] = d; ry[k] = lerp(p.y, q.y, t) }
+    }
+  }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = -HALF + i * STEP, z = -HALF + j * STEP, k = j * N + i
+    let h = natural(x, z)
+    for (const t of TOWNS) {
+      const d = Math.hypot(x - t.x, z - t.z)
+      if (d < 230) h = lerp(h, t.y - 0.3, smooth((230 - d) / 100))
+    }
+    if (rd[k] < 50) h = lerp(h, ry[k] - 0.25, smooth((50 - rd[k]) / 40))
+    heights[k] = h
+  }
+}
+
+/** Height of the terrain mesh itself (same triangles as the rendered grid). */
+export function terrainAt(x, z) {
+  const fx = clamp((x + HALF) / STEP, 0, SEG - 0.001), fz = clamp((z + HALF) / STEP, 0, SEG - 0.001)
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+  const a = heights[j * N + i], b = heights[j * N + i + 1], c = heights[(j + 1) * N + i], d = heights[(j + 1) * N + i + 1]
+  return u + v < 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v)
+}
+
+/** What a wheel at (x, z) stands on. */
+export function groundAt(x, z) {
+  for (const t of TOWNS) {
+    const dx = x - t.x, dz = z - t.z, d2 = dx * dx + dz * dz
+    if (d2 > 160 * 160) continue
+    if (d2 < HUB_R * HUB_R) return { y: t.y + 0.32, paved: true }
+    if (inRect(t.yard, x, z) || inRect(t.fuel, x, z)) return { y: t.y + 0.3, paved: true }
+  }
+  const r = nearestRoad(x, z, ROAD_HALF + 2)
+  if (r && r.d < ROAD_HALF + 1.6) return { y: r.y + (r.d < ROAD_HALF ? 0.3 : 0.24), paved: true }
+  return { y: Math.max(terrainAt(x, z), WATER - 0.6), paved: false }
+}
+
+// --- Routing (6 towns, so Floyd–Warshall is plenty) ----------------------------
+
+const T = TOWNS.length
+export const DIST = Array.from({ length: T }, (_, i) => Array.from({ length: T }, (_, j) => (i === j ? 0 : Infinity)))
+const NEXT = Array.from({ length: T }, () => Array(T).fill(-1))
+EDGES.forEach((E) => { DIST[E.a][E.b] = DIST[E.b][E.a] = E.len; NEXT[E.a][E.b] = E.b; NEXT[E.b][E.a] = E.a })
+for (let i = 0; i < T; i++) NEXT[i][i] = i
+for (let k = 0; k < T; k++) for (let i = 0; i < T; i++) for (let j = 0; j < T; j++)
+  if (DIST[i][k] + DIST[k][j] < DIST[i][j]) { DIST[i][j] = DIST[i][k] + DIST[k][j]; NEXT[i][j] = NEXT[i][k] }
+
+export function townPath(a, b) { const p = [a]; while (a !== b) { a = NEXT[a][b]; p.push(a) } return p }
+export function edgeBetween(a, b) { return EDGES.findIndex((E) => (E.a === a && E.b === b) || (E.a === b && E.b === a)) }
+
+/** GPS: remaining distance and the polyline to follow from (x, z) to town `dest`. */
+export function route(x, z, dest) {
+  const D = TOWNS[dest]
+  const ti = townAt(x, z, 90)
+  let start, lead = [], dist = 0
+  if (ti >= 0) start = ti
+  else {
+    const r = nearestRoad(x, z, 400)
+    if (!r) { start = townAt(x, z, 1e6); dist = Math.hypot(x - TOWNS[start].x, z - TOWNS[start].z) }
+    else {
+      const E = EDGES[r.e], viaA = r.s + DIST[E.a][dest], viaB = E.len - r.s + DIST[E.b][dest]
+      start = viaA < viaB ? E.a : E.b
+      dist = (viaA < viaB ? r.s : E.len - r.s) + r.d
+      const s0 = r.s, s1 = viaA < viaB ? 0 : E.len
+      for (let k = 0; k <= 24; k++) lead.push(edgePoint(r.e, lerp(s0, s1, k / 24)))
+    }
+  }
+  const towns = townPath(start, dest), line = [...lead]
+  for (let k = 0; k < towns.length - 1; k++) {
+    const e = edgeBetween(towns[k], towns[k + 1]), E = EDGES[e]
+    const pts = E.a === towns[k] ? E.pts : [...E.pts].reverse()
+    for (let i = 0; i < pts.length; i += 3) line.push(pts[i])
+    dist += E.len
+  }
+  line.push({ x: D.x, z: D.z })
+  const nextTown = towns.length > 1 ? towns[1] : dest
+  return { dist, line, next: ti >= 0 ? nextTown : start, inTown: ti }
+}
+
+// --- Canvas textures ---------------------------------------------------------------
+
+export function canvasTex(w, h, draw, srgb = true) {
+  const c = document.createElement("canvas")
+  c.width = w; c.height = h
+  draw(c.getContext("2d"), w, h)
+  const tex = new THREE.CanvasTexture(c)
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+function speckle(g, w, h, base, spread, n, rnd) {
+  g.fillStyle = base; g.fillRect(0, 0, w, h)
+  for (let i = 0; i < n; i++) {
+    const v = Math.floor((rnd() - 0.5) * spread)
+    g.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${Math.abs(v) / 255})`
+    g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2)
+  }
+}
+export function signTexture(lines, { bg = "#1f6b3a", fg = "#fff", w = 512, h = 256 } = {}) {
+  return canvasTex(w, h, (g) => {
+    g.fillStyle = bg; g.fillRect(0, 0, w, h)
+    g.strokeStyle = fg; g.lineWidth = 8; g.strokeRect(10, 10, w - 20, h - 20)
+    g.fillStyle = fg; g.textAlign = "center"; g.textBaseline = "middle"
+    lines.forEach((l, i) => {
+      g.font = `bold ${l.size || 64}px "Helvetica Neue", Arial, sans-serif`
+      g.fillText(l.text, w / 2, (h / (lines.length + 1)) * (i + 1))
+    })
+  })
+}
+
+// --- Building the scene ---------------------------------------------------------------
+
+export function buildWorld(scene) {
+  const rnd = rng(77)
+  const night = [] // [material, max emissive intensity]
+  const obstacles = []
+  const ogrid = new Map(), OC = 24, OGN = Math.ceil(SIZE / OC)
+  const addObstacle = (o) => {
+    obstacles.push(o)
+    const r = o.r || Math.hypot(o.hu, o.hv)
+    for (let j = Math.floor((o.z - r + HALF) / OC); j <= Math.floor((o.z + r + HALF) / OC); j++)
+      for (let i = Math.floor((o.x - r + HALF) / OC); i <= Math.floor((o.x + r + HALF) / OC); i++) {
+        const k = j * OGN + i
+        if (!ogrid.has(k)) ogrid.set(k, [])
+        ogrid.get(k).push(o)
+      }
+  }
+
+  // Terrain mesh with vertex colours.
+  const pos = new Float32Array(N * N * 3), col = new Float32Array(N * N * 3)
+  const grass = new THREE.Color("#5d7c3c"), grass2 = new THREE.Color("#7b8f45"), forest = new THREE.Color("#3f5a2c")
+  const rock = new THREE.Color("#7a7469"), snow = new THREE.Color("#eef2f5"), sand = new THREE.Color("#b8a77e"), c = new THREE.Color()
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j * N + i, x = -HALF + i * STEP, z = -HALF + j * STEP, h = heights[k]
+    pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z
+    const hx = heights[j * N + Math.min(SEG, i + 1)] - heights[j * N + Math.max(0, i - 1)]
+    const hz = heights[Math.min(SEG, j + 1) * N + i] - heights[Math.max(0, j - 1) * N + i]
+    const slope = Math.hypot(hx, hz) / (2 * STEP)
+    c.copy(grass).lerp(grass2, fbm(x * 0.01, z * 0.01)).lerp(forest, smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.45) * 5) * 0.7)
+    if (h < WATER + 1.8) c.lerp(sand, smooth((WATER + 1.8 - h) / 1.5))
+    c.lerp(rock, smooth((slope - 0.45) * 4))
+    c.lerp(snow, smooth((h - 150 - fbm(x * 0.02, z * 0.02) * 40) / 25))
+    col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b
+  }
+  const idx = new Uint32Array(SEG * SEG * 6)
+  let n = 0
+  for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) {
+    const a = j * N + i, b = a + 1, cc = a + N, d = cc + 1
+    idx[n++] = a; idx[n++] = cc; idx[n++] = b
+    idx[n++] = b; idx[n++] = cc; idx[n++] = d
+  }
+  const tg = new THREE.BufferGeometry()
+  tg.setAttribute("position", new THREE.BufferAttribute(pos, 3))
+  tg.setAttribute("color", new THREE.BufferAttribute(col, 3))
+  tg.setIndex(new THREE.BufferAttribute(idx, 1))
+  const uv = new Float32Array(N * N * 2)
+  for (let k = 0; k < N * N; k++) { uv[k * 2] = pos[k * 3] / 24; uv[k * 2 + 1] = pos[k * 3 + 2] / 24 }
+  tg.setAttribute("uv", new THREE.BufferAttribute(uv, 2))
+  tg.computeVertexNormals()
+  const grain = canvasTex(256, 256, (g, w, h) => speckle(g, w, h, "#e6e6e6", 110, 9000, rng(3)))
+  grain.wrapS = grain.wrapT = THREE.RepeatWrapping
+  const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }))
+  terrain.receiveShadow = true
+  scene.add(terrain)
+
+  // Lake.
+  const water = new THREE.Mesh(new THREE.CircleGeometry(LAKE.r + 160, 72).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: "#2c5262", roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.92 }))
+  water.position.set(LAKE.x, WATER, LAKE.z)
+  water.receiveShadow = true
+  scene.add(water)
+
+  // Roads.
+  const roadTex = canvasTex(256, 512, (g, w, h) => {
+    speckle(g, w, h, "#3b3d40", 60, 7000, rng(5))
+    g.fillStyle = "#e9e6dc"; g.fillRect(w * 0.045, 0, w * 0.025, h); g.fillRect(w * 0.93, 0, w * 0.025, h)
+    g.fillStyle = "#e3b52b"; g.fillRect(w * 0.488, 0, w * 0.024, h * 0.32)
+  })
+  roadTex.wrapT = THREE.RepeatWrapping
+  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  const shoulderMat = new THREE.MeshStandardMaterial({ color: "#8a8170", roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  const ribbon = (E, s0, s1, half, lift, uvLen) => {
+    const P = [], U = [], I = []
+    let k = 0
+    for (let i = 0; i < E.pts.length; i++) {
+      if (E.cum[i] < s0 || E.cum[i] > s1) continue
+      const p = E.pts[i], q = E.pts[Math.min(i + 1, E.pts.length - 1)], o = E.pts[Math.max(i - 1, 0)]
+      const tx = q.x - o.x, tz = q.z - o.z, tl = Math.hypot(tx, tz), nx = tz / tl, nz = -tx / tl
+      P.push(p.x + nx * half, p.y + lift, p.z + nz * half, p.x - nx * half, p.y + lift, p.z - nz * half)
+      U.push(0, E.cum[i] / uvLen, 1, E.cum[i] / uvLen)
+      if (k > 0) { const a = (k - 1) * 2; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+      k++
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3))
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2))
+    g.setIndex(I)
+    g.computeVertexNormals()
+    return g
+  }
+  for (const E of EDGES) {
+    const road = new THREE.Mesh(ribbon(E, HUB_R - 6, E.len - HUB_R + 6, ROAD_HALF, 0.3, 16), roadMat)
+    const sh = new THREE.Mesh(ribbon(E, HUB_R - 6, E.len - HUB_R + 6, ROAD_HALF + 1.6, 0.24, 16), shoulderMat)
+    road.receiveShadow = sh.receiveShadow = true
+    // Flip winding check: normals must point up.
+    for (const m of [road, sh]) { if (m.geometry.attributes.normal.getY(0) < 0) { m.geometry.index.array.reverse(); m.geometry.computeVertexNormals() } }
+    scene.add(road, sh)
+  }
+
+  // Shared props.
+  const plazaTex = canvasTex(256, 256, (g, w, h) => speckle(g, w, h, "#45474a", 50, 5000, rng(9)))
+  plazaTex.wrapS = plazaTex.wrapT = THREE.RepeatWrapping; plazaTex.repeat.set(8, 8)
+  const plazaMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+  const yardTex = canvasTex(512, 512, (g, w, h) => {
+    speckle(g, w, h, "#4b4d50", 50, 9000, rng(11))
+    g.strokeStyle = "#d8cf9a"; g.lineWidth = 5
+    for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(0, (h / 8) * i); g.lineTo(w * 0.12, (h / 8) * i); g.stroke() }
+  })
+  const yardMat = new THREE.MeshStandardMaterial({ map: yardTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+  const curbMat = new THREE.MeshStandardMaterial({ color: "#9b9890", roughness: 0.9 })
+  const lawnMat = new THREE.MeshStandardMaterial({ color: "#4f7a35", roughness: 1 })
+  const metalMat = new THREE.MeshStandardMaterial({ color: "#5d6266", roughness: 0.5, metalness: 0.6 })
+  const darkMat = new THREE.MeshStandardMaterial({ color: "#2b2d30", roughness: 0.7 })
+  const bulbMat = new THREE.MeshStandardMaterial({ color: "#fff3cf", emissive: "#ffd98a", emissiveIntensity: 0 })
+  night.push([bulbMat, 4])
+  const signs = []
+  const barkMat = new THREE.MeshStandardMaterial({ color: "#5a3d27", roughness: 0.95, flatShading: true })
+  const townTreeMat = new THREE.MeshStandardMaterial({ color: "#2f5530", roughness: 0.9, flatShading: true })
+
+  const wallTex = (base, seed) => {
+    const r2 = rng(seed)
+    const map = canvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = base; g.fillRect(0, 0, w, h)
+      for (let y = 0; y < h; y += 8) { g.fillStyle = "rgba(0,0,0,0.05)"; g.fillRect(0, y, w, 2) }
+      g.fillStyle = "#26323b"; g.fillRect(w * 0.3, h * 0.28, w * 0.4, h * 0.42)
+      g.strokeStyle = "#eee"; g.lineWidth = 6; g.strokeRect(w * 0.3, h * 0.28, w * 0.4, h * 0.42)
+    })
+    const emis = canvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = "#000"; g.fillRect(0, 0, w, h)
+      if (r2() < 0.75) { g.fillStyle = "#ffcf7a"; g.fillRect(w * 0.3, h * 0.28, w * 0.4, h * 0.42) }
+    })
+    for (const t of [map, emis]) t.wrapS = t.wrapT = THREE.RepeatWrapping
+    const m = new THREE.MeshStandardMaterial({ map, emissiveMap: emis, emissive: "#ffffff", emissiveIntensity: 0, roughness: 0.85 })
+    night.push([m, 1.1])
+    return m
+  }
+  const walls = ["#c9b8a0", "#9fb0b8", "#d8d0c0", "#a8846a", "#7f8f78", "#c4a57a", "#b9b2a6"].map((b, i) => wallTex(b, i + 20))
+  const roofMats = ["#4a3b35", "#3e4650", "#5a3a2c", "#40453a"].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }))
+  const flatRoof = new THREE.MeshStandardMaterial({ color: "#5a5c5e", roughness: 0.95 })
+
+  const boxUV = (geo, w, h, d) => {
+    const uvA = geo.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]]
+    for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) {
+      const k = f * 4 + v
+      uvA.setXY(k, uvA.getX(k) * dims[f][0] / 4.5, uvA.getY(k) * dims[f][1] / 3.4)
+    }
+  }
+  const building = (x, z, rot, w, d, h, kind) => {
+    const y = terrainAt(x, z)
+    const g = new THREE.BoxGeometry(w, h + 3, d)
+    boxUV(g, w, h + 3, d)
+    const wall = walls[Math.floor(rnd() * walls.length)]
+    const m = new THREE.Mesh(g, [wall, wall, flatRoof, flatRoof, wall, wall])
+    m.position.set(x, y + (h + 3) / 2 - 3, z)
+    m.rotation.y = rot
+    m.castShadow = m.receiveShadow = true
+    scene.add(m)
+    if (kind === "house") {
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4), roofMats[Math.floor(rnd() * roofMats.length)])
+      roof.scale.set(w * 1.12, 2.6 + rnd() * 1.4, d * 1.12)
+      roof.position.set(x, y + h + 1.4, z)
+      roof.rotation.y = rot
+      roof.castShadow = true
+      scene.add(roof)
+    }
+    addObstacle({ x, z, ux: Math.cos(rot), uz: -Math.sin(rot), hu: w / 2, hv: d / 2 })
+  }
+
+  const lampPos = []
+  TOWNS.forEach((t, ti) => {
+    // Town square with a roundabout island and the town tree.
+    const plaza = new THREE.Mesh(new THREE.CircleGeometry(HUB_R, 64).rotateX(-Math.PI / 2), plazaMat)
+    plaza.position.set(t.x, t.y + 0.32, t.z)
+    plaza.receiveShadow = true
+    const curb = new THREE.Mesh(new THREE.CylinderGeometry(ISLAND_R, ISLAND_R + 0.3, 0.5, 40), curbMat)
+    curb.position.set(t.x, t.y + 0.5, t.z)
+    const lawn = new THREE.Mesh(new THREE.CircleGeometry(ISLAND_R - 0.4, 40).rotateX(-Math.PI / 2), lawnMat)
+    lawn.position.set(t.x, t.y + 0.76, t.z)
+    lawn.receiveShadow = curb.receiveShadow = true
+    scene.add(plaza, curb, lawn)
+    addObstacle({ x: t.x, z: t.z, r: ISLAND_R })
+    for (const [geo, mat] of [[TREE.trunk, barkMat], [TREE.crown, townTreeMat]]) {
+      const big = new THREE.Mesh(geo, mat)
+      big.scale.setScalar(2.2); big.position.set(t.x, t.y + 0.7, t.z); big.castShadow = true
+      scene.add(big)
+    }
+    // String lights on the town tree.
+    const lightsGeo = new THREE.SphereGeometry(0.16, 6, 4)
+    const palette = ["#ff4a3d", "#ffd23d", "#46b5ff", "#7dff6a", "#ff7ad9"]
+    palette.forEach((colr, pi) => {
+      const mat = new THREE.MeshStandardMaterial({ color: colr, emissive: colr, emissiveIntensity: 0.4 })
+      night.push([mat, 3, 0.4])
+      const im = new THREE.InstancedMesh(lightsGeo, mat, 26)
+      const mtx = new THREE.Matrix4()
+      for (let k = 0; k < 26; k++) {
+        const hh = 2 + ((k * 5 + pi) / 130) * 12, rr = (1 - (hh - 1) / 15) * 4.6 + 0.2, a = k * 2.4 + pi * 1.3
+        mtx.makeTranslation(t.x + Math.cos(a) * rr, t.y + 0.7 + hh, t.z + Math.sin(a) * rr)
+        im.setMatrixAt(k, mtx)
+      }
+      scene.add(im)
+    })
+
+    // Depot yard, loading bay and warehouse.
+    const Y = t.yard
+    const yard = new THREE.Mesh(new THREE.PlaneGeometry(Y.hu * 2, Y.hv * 2).rotateX(-Math.PI / 2), yardMat)
+    yard.position.set(Y.cx, t.y + 0.3, Y.cz); yard.rotation.y = -Y.angle; yard.receiveShadow = true
+    scene.add(yard)
+    const B = t.bay
+    const bayLines = new THREE.Mesh(new THREE.PlaneGeometry(B.hu * 2, B.hv * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
+      map: canvasTex(64, 128, (g, w, h) => { g.strokeStyle = "#ffd23d"; g.lineWidth = 5; g.strokeRect(3, 3, w - 6, h - 6) }),
+      transparent: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    }))
+    bayLines.material.map.rotation = Math.PI / 2; bayLines.material.map.center.set(0.5, 0.5)
+    bayLines.position.set(B.cx, t.y + 0.31, B.cz); bayLines.rotation.y = -B.angle
+    scene.add(bayLines)
+    const W = t.warehouse
+    const wh = new THREE.Mesh(new THREE.BoxGeometry(W.hu * 2, 12, W.hv * 2), [
+      new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, (g, w, h) => {
+        g.fillStyle = "#c7c3b8"; g.fillRect(0, 0, w, h)
+        for (let x = 0; x < w; x += 12) { g.fillStyle = "rgba(0,0,0,0.07)"; g.fillRect(x, 0, 3, h) }
+        g.fillStyle = "#1c4f7a"; g.fillRect(0, h * 0.06, w, h * 0.2)
+        g.fillStyle = "#fff"; g.font = "bold 34px Arial"; g.textAlign = "center"; g.fillText(t.depot.toUpperCase(), w / 2, h * 0.2)
+        for (let i = 0; i < 4; i++) { g.fillStyle = "#6f7479"; g.fillRect(40 + i * 120, h * 0.45, 80, h * 0.55); g.fillStyle = "rgba(0,0,0,0.25)"; for (let y = h * 0.45; y < h; y += 8) g.fillRect(40 + i * 120, y, 80, 2) }
+      }), roughness: 0.8 }),
+      flatRoof, flatRoof, flatRoof, flatRoof, flatRoof,
+    ].map((m, i) => (i === 0 ? m : new THREE.MeshStandardMaterial({ color: i < 2 ? "#c7c3b8" : "#8d8b86", roughness: 0.85 }))))
+    // Face 0 (+x local) looks back toward the town square.
+    wh.material = [wh.material[1], wh.material[0], wh.material[2], wh.material[3], wh.material[4], wh.material[5]]
+    wh.position.set(W.cx, t.y + 5.7, W.cz); wh.rotation.y = -W.angle
+    wh.castShadow = wh.receiveShadow = true
+    scene.add(wh)
+    addObstacle({ x: W.cx, z: W.cz, ux: W.ux, uz: W.uz, hu: W.hu, hv: W.hv })
+    const depotSign = roadSign([{ text: t.depot, size: 44 }], "#1c4f7a", "#fff", 9)
+    depotSign.position.set(Y.cx - Y.uz * (Y.hv + 2) - Y.ux * (Y.hu - 6), t.y + 0.3, Y.cz + Y.ux * (Y.hv + 2) - Y.uz * (Y.hu - 6))
+    depotSign.rotation.y = Math.atan2(-Y.ux, -Y.uz)
+    scene.add(depotSign)
+
+    // Fuel station.
+    const F = t.fuel
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(F.hu * 2, F.hv * 2).rotateX(-Math.PI / 2), plazaMat)
+    pad.position.set(F.cx, t.y + 0.3, F.cz); pad.rotation.y = -F.angle; pad.receiveShadow = true
+    scene.add(pad)
+    const canopy = new THREE.Group()
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(14, 0.8, 18), [metalMat, metalMat, new THREE.MeshStandardMaterial({ color: "#d63a2f", roughness: 0.6 }), bulbMat, metalMat, metalMat])
+    roof.position.y = 6.2; roof.castShadow = true
+    canopy.add(roof)
+    for (const [px, pz] of [[-5, -6], [5, -6], [-5, 6], [5, 6]]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6, 0.4), metalMat); post.position.set(px, 3, pz); canopy.add(post) }
+    for (const pz of [-3, 3]) {
+      const pump = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.8, 0.8), new THREE.MeshStandardMaterial({ color: "#e8e4da", roughness: 0.6 }))
+      pump.position.set(0, 0.9, pz); pump.castShadow = true; canopy.add(pump)
+    }
+    canopy.position.set(F.cx, t.y + 0.3, F.cz); canopy.rotation.y = -F.angle
+    scene.add(canopy)
+    for (const pz of [-3, 3]) addObstacle({ x: F.cx - F.uz * pz, z: F.cz + F.ux * pz, r: 0.9 })
+    const fuelSign = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), new THREE.MeshStandardMaterial({ map: signTexture([{ text: "DIESEL", size: 80 }], { bg: "#b8312a", w: 256, h: 128 }), emissive: "#fff", emissiveIntensity: 0 }))
+    night.push([fuelSign.material, 0.35])
+    fuelSign.position.set(F.cx, t.y + 8.2, F.cz); fuelSign.rotation.y = Math.atan2(-F.ux, -F.uz)
+    scene.add(fuelSign)
+
+    // Lamps around the square.
+    const busy = [...t.roads.map((r) => r.angle), Y.angle, F.angle]
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 7) {
+      if (busy.some((b) => Math.abs(((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.32)) continue
+      lampPos.push([t.x + Math.cos(a) * (HUB_R + 2.5), t.y, t.z + Math.sin(a) * (HUB_R + 2.5), a])
+    }
+
+    // Buildings: shops near the square, houses further out.
+    const placed = []
+    for (const [ring, kind] of [[HUB_R + 22, "shop"], [HUB_R + 46, "shop"], [HUB_R + 72, "house"], [HUB_R + 98, "house"]]) {
+      for (let a = rnd() * 0.5; a < Math.PI * 2; ) {
+        const w = kind === "shop" ? 12 + rnd() * 8 : 9 + rnd() * 4, d = kind === "shop" ? 10 + rnd() * 5 : 8 + rnd() * 3
+        const h = kind === "shop" ? 6 + rnd() * 5 : 3.6 + rnd() * 1.2
+        const x = t.x + Math.cos(a) * ring, z = t.z + Math.sin(a) * ring, rad = Math.hypot(w, d) / 2
+        a += (w + 7) / ring
+        if (rnd() < 0.18) continue
+        const road = nearestRoad(x, z, 40)
+        if (road && road.d < ROAD_HALF + 4 + rad) continue
+        if ([t.yard, t.fuel, t.warehouse].some((r) => inRect(r, x, z, rad + 5))) continue
+        if (placed.some((p) => Math.hypot(p[0] - x, p[1] - z) < p[2] + rad + 3)) continue
+        if (terrainAt(x, z) < WATER + 1) continue
+        placed.push([x, z, rad])
+        building(x, z, -a + Math.PI / 2, w, d, h, kind)
+      }
+    }
+
+    // Road signs where each road leaves town, and town name signs coming in.
+    for (const r of t.roads) {
+      const E = EDGES[r.e], dir = r.atStart ? 1 : -1, s = r.atStart ? HUB_R + 30 : E.len - HUB_R - 30
+      const p = edgePoint(r.e, s), fx = p.tx * dir, fz = p.tz * dir
+      const sign = roadSign([{ text: TOWNS[r.to].name, size: 60 }, { text: `${(E.len / 1000).toFixed(1)} km  →`, size: 50 }])
+      sign.position.set(p.x - fz * (ROAD_HALF + 2.5), p.y, p.z + fx * (ROAD_HALF + 2.5))
+      sign.rotation.y = Math.atan2(-fx, -fz)
+      scene.add(sign)
+      const s2 = r.atStart ? HUB_R + 80 : E.len - HUB_R - 80, q = edgePoint(r.e, s2), gx = -q.tx * dir, gz = -q.tz * dir
+      const welcome = roadSign([{ text: t.name, size: 70 }], "#f4f1e8", "#1f3b2a", 6)
+      welcome.position.set(q.x - gz * (ROAD_HALF + 2.5), q.y, q.z + gx * (ROAD_HALF + 2.5))
+      welcome.rotation.y = Math.atan2(-gx, -gz)
+      scene.add(welcome)
+    }
+  })
+
+  function roadSign(lines, bg = "#1f6b3a", fg = "#fff", width = 6.5) {
+    const g = new THREE.Group()
+    const mat = new THREE.MeshStandardMaterial({ map: signTexture(lines, { bg, fg }), emissive: "#fff", emissiveIntensity: 0, roughness: 0.6 })
+    night.push([mat, 0.22])
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(width, width / 2), mat)
+    board.position.y = 3.6
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(width, width / 2), metalMat)
+    back.rotation.y = Math.PI; back.position.y = 3.6
+    g.add(board, back)
+    for (const px of [-width / 3, width / 3]) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4, 6), metalMat); post.position.set(px, 2, -0.05); g.add(post) }
+    g.traverse((o) => (o.castShadow = true))
+    signs.push(g)
+    return g
+  }
+
+  // Lamp posts (instanced).
+  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.14, 7, 6).translate(0, 3.5, 0), darkMat, lampPos.length)
+  const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.25, 1.4).translate(0, 7, -0.6), bulbMat, lampPos.length)
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3()
+  lampPos.forEach(([x, y, z, a], i) => {
+    q.setFromAxisAngle(up, -a + Math.PI / 2)
+    mtx.compose(v.set(x, y + 0.3, z), q, one)
+    posts.setMatrixAt(i, mtx); heads.setMatrixAt(i, mtx)
+  })
+  posts.castShadow = true
+  scene.add(posts, heads)
+
+  // Reflector posts along the highways.
+  const refl = []
+  EDGES.forEach((E, e) => {
+    for (let s = HUB_R + 120; s < E.len - HUB_R - 120; s += 50) {
+      const p = edgePoint(e, s)
+      for (const side of [-1, 1]) refl.push([p.x - p.tz * side * (ROAD_HALF + 2.2), p.y, p.z + p.tx * side * (ROAD_HALF + 2.2)])
+    }
+  })
+  const reflMat = new THREE.MeshStandardMaterial({ color: "#f1f1ee", roughness: 0.6 })
+  const capMat = new THREE.MeshStandardMaterial({ color: "#ff8a1f", emissive: "#ff8a1f", emissiveIntensity: 0 })
+  night.push([capMat, 2])
+  const rp = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 1.1, 0.14).translate(0, 0.55, 0), reflMat, refl.length)
+  const rc = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.18, 0.16).translate(0, 0.95, 0), capMat, refl.length)
+  refl.forEach(([x, y, z], i) => { mtx.makeTranslation(x, y + 0.2, z); rp.setMatrixAt(i, mtx); rc.setMatrixAt(i, mtx) })
+  scene.add(rp, rc)
+
+  // Forest: instanced conifers in chunks so off-screen chunks are culled.
+  const treeMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, flatShading: true })
+  const chunks = new Map(), TC = 450
+  const tr = rng(4242), tint = new THREE.Color(), v2 = new THREE.Vector3()
+  for (let tries = 0; tries < 60000; tries++) {
+    const x = (tr() - 0.5) * (SIZE - 60), z = (tr() - 0.5) * (SIZE - 60)
+    const dens = fbm(x * 0.004 + 50, z * 0.004)
+    if (tr() > smooth((dens - 0.36) * 4) * 0.9 + 0.04) continue
+    const h = terrainAt(x, z)
+    if (h < WATER + 1.5 || h > 175) continue
+    if (TOWNS.some((t) => Math.hypot(x - t.x, z - t.z) < 175)) continue
+    const r = nearestRoad(x, z, 22)
+    if (r && r.d < 15) continue
+    const sc = 0.7 + tr() * 0.9
+    const key = Math.floor((x + HALF) / TC) + "," + Math.floor((z + HALF) / TC)
+    if (!chunks.has(key)) chunks.set(key, [])
+    chunks.get(key).push([x, h - 0.2, z, sc, tr() * 6.28, tr()])
+    addObstacle({ x, z, r: 0.45 * sc })
+  }
+  for (const list of chunks.values()) {
+    const crowns = new THREE.InstancedMesh(TREE.crown, treeMat, list.length)
+    const trunks = new THREE.InstancedMesh(TREE.trunk, barkMat, list.length)
+    list.forEach(([x, y, z, sc, rot, c2], i) => {
+      q.setFromAxisAngle(up, rot)
+      mtx.compose(v.set(x, y, z), q, v2.setScalar(sc))
+      crowns.setMatrixAt(i, mtx); trunks.setMatrixAt(i, mtx)
+      crowns.setColorAt(i, tint.setHSL(0.3 + c2 * 0.06, 0.35 + c2 * 0.15, 0.2 + c2 * 0.08))
+    })
+    for (const im of [crowns, trunks]) { im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im) }
+  }
+
+  // Depot beacons (blue = pick up a job here, green = deliver here).
+  const beaconGeo = new THREE.CylinderGeometry(2.2, 2.2, 60, 24, 1, true).translate(0, 30, 0)
+  const beacons = TOWNS.map((t) => {
+    const m = new THREE.Mesh(beaconGeo, new THREE.MeshBasicMaterial({ color: "#3da9ff", transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }))
+    m.position.set(t.bay.cx, t.y, t.bay.cz)
+    const fill = new THREE.Mesh(new THREE.PlaneGeometry(t.bay.hu * 2, t.bay.hv * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#4dff88", transparent: true, opacity: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }))
+    fill.position.set(t.bay.cx, t.y + 0.32, t.bay.cz); fill.rotation.y = -t.bay.angle; fill.visible = false
+    scene.add(m, fill)
+    return { beam: m, fill }
+  })
+
+  function blockedAt(x, z, rad = 0) {
+    const list = ogrid.get(Math.floor((z + HALF) / OC) * OGN + Math.floor((x + HALF) / OC))
+    if (!list) return null
+    for (const o of list) {
+      if (o.r) { if ((x - o.x) ** 2 + (z - o.z) ** 2 < (o.r + rad) ** 2) return o }
+      else {
+        const dx = x - o.x, dz = z - o.z
+        if (Math.abs(dx * o.ux + dz * o.uz) < o.hu + rad && Math.abs(-dx * o.uz + dz * o.ux) < o.hv + rad) return o
+      }
+    }
+    return null
+  }
+
+  return {
+    terrain, colors: col, beacons, blockedAt,
+    setNight(f) { for (const [m, max, min = 0] of night) m.emissiveIntensity = lerp(min, max, f) },
+  }
+}
+
+/** A low-poly conifer: trunk plus three stacked cones. */
+const TREE = {
+  trunk: new THREE.CylinderGeometry(0.22, 0.32, 3, 6).translate(0, 1.5, 0),
+  crown: mergeGeometries([[3.4, 5, 2.2], [2.7, 4.4, 4.6], [1.9, 3.6, 6.9]].map(([r, h, y]) => new THREE.ConeGeometry(r, h, 7).translate(0, y + h / 2 - 0.6, 0))),
+}
