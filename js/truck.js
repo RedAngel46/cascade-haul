@@ -106,9 +106,21 @@ export function stepTruck(t, input, dt, blockedAt) {
     void d
   }
 
-  // Collisions with buildings, signs' posts and trees: undo the move and bounce.
+  // Deep water: wade into the shallows, but stop where it gets deep.
+  t.wade = false
+  if (av > 0.01) {
+    const p = nv >= 0 ? [t.x + Math.sin(t.heading) * (WB + 1.5), t.z + Math.cos(t.heading) * (WB + 1.5)]
+      : t.trailer ? [t.trailer.x, t.trailer.z] : [t.x - Math.sin(t.heading) * 1.6, t.z - Math.cos(t.heading) * 1.6]
+    if (groundAt(p[0], p[1]).deep) {
+      t.x = prev.x; t.z = prev.z; t.heading = prev.heading
+      if (prev.tr) Object.assign(t.trailer, prev.tr)
+      t.speed = nv = 0; t.wade = true
+    }
+  }
+
+  // Collisions with buildings, sign posts and trees: undo the move and bounce.
   t.impact = 0
-  if (blockedAt && av > 0.01) {
+  if (blockedAt && av > 0.01 && !t.wade) {
     for (const [px, pz] of hullPoints(t)) {
       if (blockedAt(px, pz)) {
         t.x = prev.x; t.z = prev.z; t.heading = prev.heading
@@ -322,6 +334,16 @@ export function createTrailerView(cargo) {
   box(g, 2.4, 0.14, 0.14, MAT.dark, 0, 0.72, 0.9 - len + 0.3)
   for (const z of [-11.0, -12.3]) for (const x of [-1.27, -0.93, 0.93, 1.27]) wheel(g, x, z, spinners)
   return { group: g, spinners }
+}
+
+/** Free a trailer model's own geometries, materials and textures (shared wheel parts and light materials stay). */
+const SHARED_GEO = new Set([wheelGeo, rimGeo]), SHARED_MAT = new Set(Object.values(MAT))
+export function disposeTrailerView(v) {
+  v.group.traverse((o) => {
+    if (!o.isMesh) return
+    if (!SHARED_GEO.has(o.geometry)) o.geometry.dispose()
+    for (const m of [].concat(o.material)) if (!SHARED_MAT.has(m)) { if (m.map) m.map.dispose(); m.dispose() }
+  })
 }
 
 export function syncTruckView(view, t, trailerView) {

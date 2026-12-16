@@ -235,7 +235,7 @@ export function groundAt(x, z) {
   const r = nearestRoad(x, z, ROAD_HALF + 2)
   if (r && r.d < ROAD_HALF + 1.6) return { y: r.y + (r.d < ROAD_HALF ? 0.3 : 0.24), paved: true }
   const h = terrainAt(x, z)
-  return { y: Math.max(h, WATER - 0.6), paved: false, wet: h < WATER - 0.2 }
+  return { y: Math.max(h, WATER - 0.6), paved: false, wet: h < WATER - 0.2, deep: h < WATER - 1.2 }
 }
 
 // --- Routing (6 towns, so Floyd–Warshall is plenty) ----------------------------
@@ -275,7 +275,8 @@ export function route(x, z, dest) {
     for (let i = 0; i < pts.length; i += 3) line.push(pts[i])
     dist += E.len
   }
-  line.push({ x: D.x, z: D.z })
+  line.push({ x: D.x, z: D.z }, { x: D.bay.cx, z: D.bay.cz })
+  if (ti === dest) dist = Math.hypot(x - D.bay.cx, z - D.bay.cz)
   const nextTown = towns.length > 1 ? towns[1] : dest
   return { dist, line, next: ti >= 0 ? nextTown : start, inTown: ti }
 }
@@ -603,19 +604,31 @@ export function buildWorld(scene) {
       const E = EDGES[r.e], dir = r.atStart ? 1 : -1, s = r.atStart ? HUB_R + 30 : E.len - HUB_R - 30
       const p = edgePoint(r.e, s), fx = p.tx * dir, fz = p.tz * dir
       const sign = roadSign([{ text: TOWNS[r.to].name, size: 60 }, { text: `${(E.len / 1000).toFixed(1)} km  →`, size: 50 }])
-      sign.position.set(p.x - fz * (ROAD_HALF + 2.5), p.y, p.z + fx * (ROAD_HALF + 2.5))
+      // Boards stand just off the shoulder, so they never overhang the road.
+      const off = ROAD_HALF + 1.8 + 6.5 / 2
+      sign.position.set(p.x - fz * off, p.y, p.z + fx * off)
       sign.rotation.y = Math.atan2(-fx, -fz)
       scene.add(sign)
       const s2 = r.atStart ? HUB_R + 80 : E.len - HUB_R - 80, q = edgePoint(r.e, s2), gx = -q.tx * dir, gz = -q.tz * dir
       const welcome = roadSign([{ text: t.name, size: 70 }], "#f4f1e8", "#1f3b2a", 6)
-      welcome.position.set(q.x - gz * (ROAD_HALF + 2.5), q.y, q.z + gx * (ROAD_HALF + 2.5))
+      welcome.position.set(q.x - gz * (ROAD_HALF + 1.8 + 3), q.y, q.z + gx * (ROAD_HALF + 1.8 + 3))
       welcome.rotation.y = Math.atan2(-gx, -gz)
       scene.add(welcome)
     }
   })
 
+  // Sign posts are solid, like buildings and trees.
+  for (const s of signs) {
+    s.updateMatrixWorld(true)
+    for (const px of [-s.userData.width / 3, s.userData.width / 3]) {
+      const p = new THREE.Vector3(px, 0, -0.05).applyMatrix4(s.matrixWorld)
+      addObstacle({ x: p.x, z: p.z, r: 0.2 })
+    }
+  }
+
   function roadSign(lines, bg = "#1f6b3a", fg = "#fff", width = 6.5) {
     const g = new THREE.Group()
+    g.userData.width = width
     const mat = new THREE.MeshStandardMaterial({ map: signTexture(lines, { bg, fg }), emissive: "#fff", emissiveIntensity: 0, roughness: 0.6 })
     night.push([mat, 0.22])
     const board = new THREE.Mesh(new THREE.PlaneGeometry(width, width / 2), mat)

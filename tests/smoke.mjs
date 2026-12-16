@@ -56,6 +56,11 @@ assert.equal(await H(() => __haul.state.mode), "jobs")
 await page.keyboard.press("Digit1")
 s = await H(() => ({ job: __haul.state.job && { to: __haul.state.job.to, pay: __haul.state.job.pay }, trailer: !!__haul.truck.trailer, money: __haul.state.money }))
 assert.ok(s.job && s.trailer, "job accepted with a trailer")
+// The job is saved, and Continue brings it back with its trailer.
+s = await H(() => { const saved = JSON.parse(localStorage.getItem("cascade-haul-v1")); __haul.startGame(true); return { saved: saved.job && saved.job.to, job: __haul.state.job && __haul.state.job.to, trailer: !!__haul.truck.trailer } })
+assert.ok(s.saved === s.job && s.job !== null && s.trailer, "Continue restores the job in progress")
+// GPS still counts down inside the destination town (to the bay, not to zero).
+assert.ok(await H(() => { const j = __haul.state.job.to, t = __haul.TOWNS[j]; return __haul.route(t.x, t.z, j).dist }) > 50, "GPS distance inside the destination town")
 await shot("4-hitched")
 
 // Physics: drive forward out of the yard, steer, brake.
@@ -92,6 +97,8 @@ await page.keyboard.press("KeyM")
 // Deliver: park the rig at the destination yard (its trailer lands in the bay).
 s = await H(() => { const h = __haul; h.moveTo(h.state.job.to); return h.context() })
 assert.ok(s.canDeliver, "trailer parked in the destination bay can deliver")
+s = await H(() => { const tr = __haul.truck.trailer, h0 = tr.heading; tr.heading += 0.7; const c = __haul.context(); tr.heading = h0; return c })
+assert.ok(!s.canDeliver, "a trailer sticking out of the bay can't deliver")
 await shot("9-bay", 2500)
 const before = await H(() => __haul.state.money)
 await page.keyboard.press("KeyE")

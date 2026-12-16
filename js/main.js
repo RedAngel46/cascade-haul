@@ -2,7 +2,7 @@ import * as THREE from "three"
 import { Sky } from "three/addons/objects/Sky.js"
 import { Timer } from "three/addons/misc/Timer.js"
 import { TOWNS, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
-import { createTruck, createTruckView, createTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS } from "./truck.js"
+import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
 import { createHud, money, clock } from "./hud.js"
@@ -62,7 +62,7 @@ const hud = createHud(world)
 
 function yardPose(ti) {
   const Y = TOWNS[ti].yard
-  return { x: Y.cx + Y.ux * 2, z: Y.cz + Y.uz * 2, heading: Math.atan2(-Y.ux, -Y.uz) }
+  return { x: Y.cx + Y.ux * 4.5, z: Y.cz + Y.uz * 4.5, heading: Math.atan2(-Y.ux, -Y.uz) }
 }
 
 const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, job: null, showMap: false, cam: 0, lowFuelWarned: false }
@@ -79,13 +79,15 @@ newTruck(0)
 function loadSave() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) } catch { return null } }
 function save() {
   try {
+    const j = state.job
     localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown,
-      odo: truck.odo, fuel: truck.fuel, damage: truck.damage }))
+      odo: truck.odo, fuel: truck.fuel, damage: truck.damage, pos: { x: truck.x, z: truck.z, heading: truck.heading },
+      job: j && { from: j.from, to: j.to, cargo: j.cargo.name, dist: j.dist, pay: j.pay, due: j.due, damage0: j.damage0, carried: j.carried || 0 } }))
   } catch { /* private mode: play without saving */ }
 }
 
 function setTrailer(cargo) {
-  if (trailerView) { scene.remove(trailerView.group); trailerView = null }
+  if (trailerView) { scene.remove(trailerView.group); disposeTrailerView(trailerView); trailerView = null }
   truck.trailer = null
   if (cargo) { attachTrailer(truck, cargo); trailerView = createTrailerView(cargo); scene.add(trailerView.group) }
 }
@@ -131,11 +133,12 @@ function acceptJob(j) {
   state.mode = "drive"
   hud.toast(`<b>${j.cargo.name}</b> hitched. Deliver to <b>${TOWNS[j.to].name}</b> by ${clock(j.due)}`, 4500)
   audio.chime([440, 660])
+  save()
 }
 
 function deliver() {
   const j = state.job, late = state.minutes > j.due
-  const dmg = clamp(truck.damage - j.damage0, 0, 100) * (j.cargo.fragile ? 2 : 1)
+  const dmg = clamp((j.carried || 0) + truck.damage - j.damage0, 0, 100) * (j.cargo.fragile ? 2 : 1)
   const latePen = late ? Math.round(j.pay * 0.3) : 0, dmgPen = Math.round(j.pay * Math.min(1, dmg / 100))
   const bonus = late ? 0 : Math.round(j.pay * 0.1), net = j.pay - latePen - dmgPen + bonus
   state.money += net; state.deliveries++; state.lastTown = j.to; state.job = null
@@ -207,8 +210,9 @@ function context() {
   c.atPump = inRect(t.fuel, truck.x, truck.z, 1)
   if (state.job && ti === state.job.to && truck.trailer) {
     c.atDest = true
-    const h = hitchOf(truck), tr = truck.trailer
-    c.canDeliver = inRect(t.bay, h.x - Math.sin(tr.heading) * 7.15, h.z - Math.cos(tr.heading) * 7.15, 1.5)
+    const h = hitchOf(truck), gx = Math.sin(truck.trailer.heading), gz = Math.cos(truck.trailer.heading)
+    const aligned = Math.abs(gx * t.bay.ux + gz * t.bay.uz) > 0.94
+    c.canDeliver = aligned && inRect(t.bay, h.x + gx * 0.9, h.z + gz * 0.9, 1) && inRect(t.bay, h.x - gx * 15.2, h.z - gz * 15.2, 1)
   }
   return c
 }
@@ -229,7 +233,8 @@ function act(key) {
   }
   if (key === "R" && c.inYard && truck.damage >= 1) {
     const cost = Math.round(truck.damage) * REPAIR_PRICE
-    truck.damage = 0; if (state.job) state.job.damage0 = 0
+    if (state.job) { state.job.carried = (state.job.carried || 0) + Math.max(0, truck.damage - state.job.damage0); state.job.damage0 = 0 }
+    truck.damage = 0
     state.money -= cost; save()
     return hud.toast(`Truck repaired for ${money(cost)}`)
   }
@@ -261,11 +266,22 @@ function startGame(fromSave) {
   }
   setTrailer(null)
   state.job = null
+  const cargo = s && s.job && CARGO.find((c) => c.name === s.job.cargo)
+  if (cargo) {
+    state.job = { ...s.job, cargo }
+    const p = s.pos
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.z) && !world.blockedAt(p.x, p.z)) {
+      Object.assign(truck, { x: p.x, z: p.z, heading: p.heading || 0 })
+      truck.y = groundAt(p.x, p.z).y
+    } else moveTo(s.job.from)
+    setTrailer(cargo)
+  }
   state.mode = "drive"
   state.snapCam = true
   $("title").hidden = true
   $("hud").hidden = false
-  hud.toast(`Welcome to <b>${TOWNS[truck ? state.lastTown : 0].name}</b>. You're in the depot yard: press <kbd>E</kbd> for the freight board`, 6000)
+  if (state.job) hud.toast(`Welcome back. Deliver <b>${cargo.name}</b> to <b>${TOWNS[state.job.to].name}</b> by ${clock(state.job.due)}`, 6000)
+  else hud.toast(`Welcome to <b>${TOWNS[state.lastTown].name}</b>. You're in the depot yard: press <kbd>E</kbd> for the freight board`, 6000)
   save()
 }
 function togglePause() {
@@ -293,7 +309,7 @@ $("btnReset").onclick = () => {
 }
 {
   const s = loadSave()
-  if (s && s.deliveries > 0) { $("btnContinue").hidden = false; $("btnContinue").textContent = `Continue · ${money(s.money)} · ${s.deliveries} deliveries` }
+  if (s && (s.deliveries > 0 || s.job)) { $("btnContinue").hidden = false; $("btnContinue").textContent = `Continue · ${money(s.money)} · ${s.deliveries} deliveries${s.job ? " · job in progress" : ""}` }
 }
 
 // --- Sun, sky and lights --------------------------------------------------------------------
@@ -388,9 +404,12 @@ function frame(now) {
   const dt = Math.min(timer.getDelta(), 1 / 20), time = timer.getElapsed()
   if (state.mode === "drive") {
     readInput()
-    for (let i = 0; i < 2; i++) stepTruck(truck, input, dt / 2, world.blockedAt)
+    let impact = 0, wade = false
+    for (let i = 0; i < 2; i++) { stepTruck(truck, input, dt / 2, world.blockedAt); impact = Math.max(impact, truck.impact); wade = wade || truck.wade }
+    truck.impact = impact
     state.minutes += dt
     hurtTimer -= dt
+    if (wade && hurtTimer <= 0) { hurtTimer = 2.5; hud.toast("The water is too deep to drive here", 1800) }
     if (truck.impact > 2 && hurtTimer <= 0) { hurtTimer = 0.8; shake = Math.min(1.5, truck.impact * 0.12); audio.bump(truck.impact); hud.toast(`Crash! Damage ${Math.round(truck.damage)}%`, 1600) }
     const hits = traffic.update(dt, truck, hullPoints(truck))
     for (const car of hits) {
@@ -438,5 +457,5 @@ addEventListener("resize", () => {
 $("loading").hidden = true
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
-window.__haul = { state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic,
+window.__haul = { state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) } }
