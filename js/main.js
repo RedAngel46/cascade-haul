@@ -603,7 +603,7 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 })
-$("loading").hidden = true
+view.ready.finally(() => { $("loading").hidden = true })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,

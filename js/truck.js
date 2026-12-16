@@ -1,5 +1,6 @@
 // The truck: plain-data state, driving physics with an articulated trailer, and the 3D models.
 import * as THREE from "three"
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { groundAt, clamp, lerp, signTexture } from "./world.js"
 
 export const WB = 5.6        // wheelbase: front axle to the middle of the drive axles
@@ -215,98 +216,12 @@ function wheel(parent, x, z, spinners) {
   return pivot
 }
 
-function panelMap() {
-  const c = document.createElement("canvas"); c.width = 256; c.height = 256
-  const g = c.getContext("2d")
-  g.fillStyle = "#fff"; g.fillRect(0, 0, 256, 256)
-  g.strokeStyle = "rgba(0,0,0,0.28)"; g.lineWidth = 3
-  g.strokeRect(10, 10, 236, 236)
-  g.beginPath()
-  g.moveTo(18, 78); g.lineTo(238, 78)
-  g.moveTo(18, 168); g.lineTo(238, 168)
-  g.moveTo(128, 18); g.lineTo(128, 238)
-  g.stroke()
-  for (let y = 28; y < 240; y += 22) for (let x = 24; x < 240; x += 104) {
-    g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.arc(x, y, 1.6, 0, 6.3); g.fill()
-  }
-  g.fillStyle = "rgba(255,255,255,0.16)"; g.fillRect(0, 0, 256, 40)
-  g.fillStyle = "rgba(0,0,0,0.12)"; g.fillRect(0, 210, 256, 46)
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
-  return t
-}
-
-// Hood: bottom sits on y=0, top falls from hBack (cab, -z) to hFront (nose, +z).
-function slopeHood(w, hBack, hFront, d) {
-  const geo = new THREE.BoxGeometry(w, 1, d)
-  const p = geo.attributes.position
-  for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i), z = p.getZ(i)
-    const t = (z + d / 2) / d
-    p.setY(i, y > 0 ? hBack + (hFront - hBack) * t : 0)
-  }
-  geo.computeVertexNormals()
-  return geo
-}
-
-// Semicircle over a wheel. Torus starts in XY; a +90° yaw puts the arch along the truck.
-const archGeo = new THREE.TorusGeometry(0.68, 0.1, 6, 14, Math.PI).rotateY(Math.PI / 2)
-
-/** Tractor model. Origin: ground under the middle of the drive axles; +z forward. */
+/** Tractor model. Origin: ground under the middle of the drive axles; +z forward.
+ *  The body is the Blender file models/tractor.glb (cabin, hood, engine, transmission, wheels). */
 export function createTruckView(color = "#8e1b1b") {
   const g = new THREE.Group()
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42, map: panelMap() })
   const spinners = [], steer = []
-  // Frame, then a long hood that sits lower than the cab. +z is the nose.
-  box(g, 1.0, 0.28, 8.6, MAT.dark, 0, 0.95, 2.4)
-  const hood = new THREE.Mesh(slopeHood(2.02, 0.96, 0.5, 2.72), paint)
-  hood.position.set(0, 1.2, 5.78); hood.castShadow = hood.receiveShadow = true
-  g.add(hood)
-  box(g, 2.08, 0.32, 0.16, paint, 0, 2.18, 4.5)
-  box(g, 2.32, 0.22, 0.26, MAT.chrome, 0, 0.78, 7.3)
-  box(g, 2.05, 0.14, 0.16, MAT.dark, 0, 0.56, 7.26)
-  box(g, 1.16, 0.06, 0.06, MAT.chrome, 0, 1.78, 7.26)
-  box(g, 1.16, 0.06, 0.06, MAT.chrome, 0, 1.2, 7.26)
-  box(g, 0.07, 0.64, 0.06, MAT.chrome, -0.55, 1.49, 7.26)
-  box(g, 0.07, 0.64, 0.06, MAT.chrome, 0.55, 1.49, 7.26)
-  box(g, 1.02, 0.52, 0.04, MAT.dark, 0, 1.49, 7.22)
-  for (let i = 0; i < 6; i++) box(g, 0.94, 0.03, 0.05, MAT.chrome, 0, 1.28 + i * 0.08, 7.26)
-  for (const s of [-1, 1]) {
-    box(g, 0.4, 0.2, 0.08, MAT.chrome, s * 0.9, 1.32, 7.26)
-    box(g, 0.28, 0.12, 0.04, MAT.head, s * 0.9, 1.32, 7.31)
-    box(g, 0.14, 0.1, 0.04, MAT.amber, s * 1.18, 1.18, 7.24)
-    box(g, 0.34, 0.12, 1.2, paint, s * 1.2, 1.26, WB)
-    const arch = new THREE.Mesh(archGeo, paint); arch.position.set(s * 1.26, 0.55, WB); arch.castShadow = true
-    g.add(arch)
-    cyl(g, 0.34, 1.35, MAT.chrome, s * 1.28, 1.02, 2.55, "z")
-    box(g, 0.04, 0.72, 0.06, MAT.dark, s * 1.28, 1.02, 2.15)
-    box(g, 0.04, 0.72, 0.06, MAT.dark, s * 1.28, 1.02, 2.95)
-    cyl(g, 0.09, 2.35, MAT.chrome, s * 1.34, 3.2, 2.7)
-    box(g, 0.16, 1.15, 0.22, MAT.dark, s * 1.22, 2.55, 2.7)
-    box(g, 0.55, 0.55, 0.04, MAT.dark, s * 1.05, 0.62, -1.55)
-    box(g, 0.06, 0.06, 0.38, MAT.dark, s * 1.4, 2.78, 4.22)
-    box(g, 0.26, 0.05, 0.06, MAT.dark, s * 1.55, 2.78, 4.05)
-    box(g, 0.1, 0.34, 0.18, MAT.dark, s * 1.66, 2.55, 4.02)
-    box(g, 0.02, 0.26, 0.12, MAT.chrome, s * 1.72, 2.55, 4.02)
-    box(g, 0.04, 0.58, 0.72, MAT.glass, s * 1.25, 2.68, 3.72)
-    box(g, 0.03, 1.35, 0.03, MAT.dark, s * 1.26, 2.15, 3.28)
-    box(g, 0.07, 0.04, 0.14, MAT.chrome, s * 1.28, 2.05, 3.55)
-    box(g, 0.04, 0.42, 0.85, MAT.glass, s * 1.26, 2.5, 1.75)
-    box(g, 0.32, 0.05, 0.38, MAT.dark, s * 1.18, 0.72, 3.35)
-    box(g, 0.28, 0.05, 0.34, MAT.chrome, s * 1.18, 0.98, 3.38)
-    box(g, 0.62, 0.14, 1.55, paint, s * 1.2, 1.16, 0.05)
-  }
-  box(g, 2.48, 1.78, 1.58, paint, 0, 2.28, 3.6)
-  box(g, 2.5, 2.02, 1.95, paint, 0, 2.4, 1.82)
-  const wind = box(g, 2.15, 1.02, 0.05, MAT.glass, 0, 2.68, 4.5)
-  wind.rotation.x = -0.58
-  box(g, 2.3, 0.08, 0.38, paint, 0, 3.18, 4.32)
-  for (let i = -2; i <= 2; i++) box(g, 0.14, 0.07, 0.07, MAT.amber, i * 0.42, 3.26, 4.42)
-  box(g, 2.2, 0.22, 0.08, MAT.dark, 0, 1.0, -1.7)
-  for (const s of [-1, 1]) box(g, 0.22, 0.12, 0.05, MAT.tail, s * 0.85, 1.05, -1.75)
-  cyl(g, 0.72, 0.16, MAT.dark, 0, 1.18, 0.35)
-  // Wheels: steer axle plus two drive axles with duals.
-  for (const s of [-1, 1]) steer.push(wheel(g, s * 1.05, WB, spinners))
-  for (const z of [-0.65, 0.65]) for (const x of [-1.27, -0.93, 0.93, 1.27]) wheel(g, x, z, spinners)
+  void color
 
   // Cab interior, only shown in the cab camera.
   const inside = new THREE.Group()
@@ -335,9 +250,18 @@ export function createTruckView(color = "#8e1b1b") {
 
   // The player's lamps are their own materials, so brake lights don't light up the traffic.
   const headMat = MAT.head.clone(), tailMat = MAT.tail.clone()
-  g.traverse((o) => {
-    if (o.material === MAT.head) o.material = headMat
-    if (o.material === MAT.tail) o.material = tailMat
+  const ready = new GLTFLoader().loadAsync(new URL("../models/tractor.glb", import.meta.url).href).then((gltf) => {
+    gltf.scene.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true
+        o.receiveShadow = true
+        if (o.name.startsWith("Head")) o.material = headMat
+        if (o.name.startsWith("Tail")) o.material = tailMat
+      }
+      if (o.name.startsWith("Spin")) spinners.push(o)
+      if (o.name === "SteerL" || o.name === "SteerR") steer.push(o)
+    })
+    g.add(gltf.scene)
   })
 
   // Two dipped heads, plus a wide dim fill so the road in front of the bumper is visible.
@@ -353,7 +277,7 @@ export function createTruckView(color = "#8e1b1b") {
   fill.target.position.set(0, -0.4, 16)
   g.add(fill, fill.target)
 
-  return { group: g, spinners, steer, inside, wheelSpin, beams, fill, headMat, tailMat, paint }
+  return { group: g, spinners, steer, inside, wheelSpin, beams, fill, headMat, tailMat, ready }
 }
 
 function trailerSide(cargo) {
