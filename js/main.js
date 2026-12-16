@@ -202,20 +202,36 @@ addEventListener("keyup", (e) => { keys.delete(e.code); if (hit("horn", e.code))
 addEventListener("blur", () => { keys.clear(); audio.horn(false) })
 
 let orbitYaw = 0, orbitPitch = 0, zoom = 1, dragging = false, lastDrag = 0
-$("c").addEventListener("pointerdown", (e) => { dragging = true; $("c").setPointerCapture(e.pointerId) })
-$("c").addEventListener("pointerup", () => { dragging = false; lastDrag = performance.now() })
-$("c").addEventListener("pointermove", (e) => {
-  if (!dragging) return
-  orbitYaw -= e.movementX * 0.006
-  orbitPitch = clamp(orbitPitch - e.movementY * 0.004, -0.6, 0.9)
-  lastDrag = performance.now()
+let steerX = innerWidth * 0.5
+$("c").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 && e.button !== 2) return
+  dragging = true
+  $("c").setPointerCapture(e.pointerId)
 })
+$("c").addEventListener("pointerup", () => { dragging = false; lastDrag = performance.now() })
+addEventListener("pointermove", (e) => {
+  if (dragging) {
+    orbitYaw -= e.movementX * 0.006
+    orbitPitch = clamp(orbitPitch - e.movementY * 0.004, -0.6, 0.9)
+    lastDrag = performance.now()
+    return
+  }
+  if (state.mode === "drive") steerX = e.clientX
+})
+$("c").addEventListener("contextmenu", (e) => e.preventDefault())
 addEventListener("wheel", (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.2) }, { passive: true })
 
 function readInput() {
   input.throttle = held("throttle", keys) ? 1 : 0
   input.reverse = held("reverse", keys) ? 1 : 0
-  input.steer = (held("left", keys) ? 1 : 0) - (held("right", keys) ? 1 : 0)
+  const keySteer = (held("left", keys) ? 1 : 0) - (held("right", keys) ? 1 : 0)
+  // Cursor left of center steers left. A dead zone in the middle keeps the truck straight.
+  let mouse = 0
+  if (state.mode === "drive") {
+    const nx = (steerX / innerWidth) * 2 - 1, ax = Math.abs(nx), dead = 0.07
+    if (ax > dead) mouse = -Math.sign(nx) * clamp((ax - dead) / 0.7, 0, 1)
+  }
+  input.steer = keySteer !== 0 ? keySteer : mouse
   input.handbrake = held("brake", keys)
 }
 
@@ -298,6 +314,7 @@ function startGame(fromSave) {
   }
   state.mode = "drive"
   state.snapCam = true
+  steerX = innerWidth * 0.5
   $("title").hidden = true
   $("hud").hidden = false
   if (state.job) hud.toast(`Welcome back. Deliver <b>${cargo.name}</b> to <b>${TOWNS[state.job.to].name}</b> by ${clock(state.job.due)}`, 6000)
@@ -350,7 +367,7 @@ function renderControlList() {
     row(kbd("camera"), "Camera: chase, cab, top"),
     row(kbd("map"), "Map"),
     row(kbd("horn"), "Horn"),
-    row("<kbd>Drag</kbd>", "Look around · wheel to zoom"),
+    row("<kbd>Mouse</kbd>", "Steer · drag to look · wheel to zoom"),
     row(kbd("pause"), "Menu"),
   ].join("")
   $("pauseHint").innerHTML = `${primary("throttle")}/${primary("reverse")} drive · ${primary("left")}/${primary("right")} steer · ${primary("brake")} parking brake · ${primary("board")} freight · ${primary("fuel")} refuel · ${primary("repair")} repair · ${primary("camera")} camera · ${primary("map")} map · ${primary("horn")} horn`
@@ -380,7 +397,9 @@ function updateSky(minutes, focus) {
   nightF = 1 - day
   const dusk = day * (1 - smooth(el / 0.35))
   scene.fog.color.copy(cDay).lerp(cDusk, dusk * 0.8).lerp(cNight, nightF)
-  hemi.intensity = lerp(0.06, 0.55, day)
+  scene.fog.near = lerp(70, 260, day)
+  scene.fog.far = lerp(820, 1800, day)
+  hemi.intensity = lerp(0.08, 0.55, day)
   const above = el > -0.02
   const lightDir = above ? sunDir : new THREE.Vector3(-sunDir.x, Math.max(0.35, -sunDir.y), -sunDir.z).normalize()
   sun.color.copy(above ? sunNoon.clone().lerp(sunWarm, 1 - smooth(el / 0.4)) : moonC)
@@ -392,7 +411,11 @@ function updateSky(minutes, focus) {
   stars.position.copy(camera.position)
   world.setNight(smooth((nightF - 0.2) / 0.5))
   const lights = smooth((nightF - 0.25) / 0.3)
-  view.beam.intensity = lights * 260
+  const braking = truck.brake > 0 || input.handbrake
+  for (const b of view.beams) b.intensity = lights * 85
+  view.fill.intensity = lights * 36
+  view.headMat.emissiveIntensity = lerp(0.15, 5, lights)
+  view.tailMat.emissiveIntensity = lerp(0.25, 2.2, lights) + (braking ? 5.5 : 0)
   LIGHT_MATS.head.emissiveIntensity = lerp(0.2, 3.5, lights)
   LIGHT_MATS.tail.emissiveIntensity = lerp(0.3, 2.6, lights)
   LIGHT_MATS.amber.emissiveIntensity = lerp(0.3, 2.4, lights)

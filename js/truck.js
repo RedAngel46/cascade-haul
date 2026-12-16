@@ -272,13 +272,27 @@ export function createTruckView(color = "#8e1b1b") {
   inside.visible = false
   g.add(inside)
 
-  // Headlights.
-  const beam = new THREE.SpotLight("#fff4dd", 0, 120, 0.55, 0.55, 1.1)
-  beam.position.set(0, 1.45, 7.5)
-  beam.target.position.set(0, 0, 40)
-  g.add(beam, beam.target)
+  // The player's lamps are their own materials, so brake lights don't light up the traffic.
+  const headMat = MAT.head.clone(), tailMat = MAT.tail.clone()
+  g.traverse((o) => {
+    if (o.material === MAT.head) o.material = headMat
+    if (o.material === MAT.tail) o.material = tailMat
+  })
 
-  return { group: g, spinners, steer, inside, wheelSpin, beam, paint }
+  // Two dipped heads, plus a wide dim fill so the road in front of the bumper is visible.
+  const beams = [-0.85, 0.85].map((x) => {
+    const beam = new THREE.SpotLight("#fff1d4", 0, 78, 0.46, 0.42, 1.15)
+    beam.position.set(x, 1.32, 7.35)
+    beam.target.position.set(x * 0.25, -2.4, 46)
+    g.add(beam, beam.target)
+    return beam
+  })
+  const fill = new THREE.SpotLight("#e7eef8", 0, 28, 1.15, 0.85, 1.5)
+  fill.position.set(0, 1.7, 6.4)
+  fill.target.position.set(0, -0.4, 16)
+  g.add(fill, fill.target)
+
+  return { group: g, spinners, steer, inside, wheelSpin, beams, fill, headMat, tailMat, paint }
 }
 
 function trailerSide(cargo) {
