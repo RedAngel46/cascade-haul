@@ -3,7 +3,7 @@ import * as THREE from "three"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { groundAt, clamp, lerp, signTexture } from "./world.js"
 
-export const WB = 5.6        // wheelbase: front axle to the middle of the drive axles
+export const WB = 6.2        // wheelbase: front axle to the middle of the drive axles
 export const HITCH = 0.35    // fifth wheel ahead of the drive axles
 export const LT = 11.65      // kingpin to the middle of the trailer axles
 export const TANK = 400      // litres
@@ -39,7 +39,7 @@ export function attachTrailer(t, cargo) {
 export function hullPoints(t) {
   const pts = []
   const fx = Math.sin(t.heading), fz = Math.cos(t.heading)
-  for (const [f, s] of [[6.65, 1.2], [6.65, -1.2], [3.9, 1.25], [3.9, -1.25], [-1.2, 1.2], [-1.2, -1.2]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
+  for (const [f, s] of [[7.65, 1.2], [7.65, -1.2], [4.5, 1.3], [4.5, -1.3], [-1.6, 1.25], [-1.6, -1.25]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t), gx = Math.sin(tr.heading), gz = Math.cos(tr.heading)
     for (const [f, s] of [[0.9, 1.25], [0.9, -1.25], [-7, 1.3], [-7, -1.3], [-15.2, 1.3], [-15.2, -1.3]]) pts.push([h.x + gx * f + gz * s, h.z + gz * f - gx * s])
@@ -169,7 +169,7 @@ export function stepTruck(t, input, dt, blockedAt) {
     tr.pitch = lerp(tr.pitch, Math.atan2(hy - ay, LT), k)
     void h
   }
-  t.wheelSpin += (nv / 0.52) * dt
+  t.wheelSpin += (nv / 0.553) * dt
 }
 
 // --- Models -------------------------------------------------------------------------
@@ -252,6 +252,9 @@ function gaugeFace() {
   return t
 }
 
+// Material roles in the aero sleeper (a CC-BY Sketchfab model, see ASSETS.md).
+const AERO_ROLE = { sleeper: "paint", metalic_purpura: "accent", morado_ss: "accent", aluminio: "rim", glass122: "glass", llantas: "rubber", plast_drk_01: "dark" }
+
 /** Tractor model. Origin: ground under the middle of the drive axles; +z forward.
  *  The body is the Blender file models/tractor.glb (cabin, hood, engine, transmission, wheels). */
 export function createTruckView(color = "#8e1b1b") {
@@ -269,32 +272,35 @@ export function createTruckView(color = "#8e1b1b") {
 
   // The player's lamps are their own materials, so brake lights don't light up the traffic.
   const headMat = MAT.head.clone(), tailMat = MAT.tail.clone()
+  headMat.side = tailMat.side = THREE.DoubleSide
   // Real finishes instead of the model's flat ones: deep metallic paint under a clear coat
   // (no painted-on panel lines, which made the cab look like planks), mirror chrome,
   // polished aluminium wheels, tinted glass and matte tyres.
   const finish = {
-    paint: new THREE.MeshPhysicalMaterial({ name: "paint", color: "#6a080e", metalness: 0.22, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04 }),
+    paint: new THREE.MeshPhysicalMaterial({ name: "paint", color: "#c4c9cf", metalness: 0.15, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.12 }),
+    accent: new THREE.MeshPhysicalMaterial({ name: "accent", color: "#5a2a9a", metalness: 0.3, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.06 }),
     chrome: new THREE.MeshPhysicalMaterial({ name: "chrome", color: "#eef1f4", metalness: 1, roughness: 0.07 }),
     rim: new THREE.MeshPhysicalMaterial({ name: "rim", color: "#dfe3e6", metalness: 1, roughness: 0.17, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
     glass: new THREE.MeshPhysicalMaterial({ name: "glass", color: "#0d171c", metalness: 0, roughness: 0.03, transparent: true, opacity: 0.58, side: THREE.DoubleSide }),
     dark: new THREE.MeshPhysicalMaterial({ name: "dark", color: "#141619", metalness: 0.25, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 }),
   }
   const shiny = [...Object.values(finish), ...TRAILER_MATS]
-  const ready = new GLTFLoader().loadAsync(new URL("../models/tractor.glb", import.meta.url).href).then((gltf) => {
+  const ready = new GLTFLoader().loadAsync(new URL("../models/source/vnl-2025/aero-sleeper.glb", import.meta.url).href).then((gltf) => {
     gltf.scene.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true
         o.receiveShadow = true
         // Material names from the Blender file, old (paint, rim, dark) or role-named (Paint, Aluminium, Plastic).
-        const role = { aluminium: "rim", plastic: "dark" }[o.material.name.toLowerCase()] || o.material.name.toLowerCase()
+        const role = AERO_ROLE[o.material.name] || o.material.name.toLowerCase()
         const own = finish[role]
-        if (own) o.material = own
+        // Some panels of the downloaded model face inward, so keep its double-sided setting.
+        if (own) { if (o.material.side === THREE.DoubleSide) own.side = THREE.DoubleSide; o.material = own }
         else if (role === "rubber") Object.assign(o.material, { roughness: 0.93, metalness: 0 })
-        if (o.name.startsWith("Head")) o.material = headMat
+        if (o.name.startsWith("Head") || o.material.name === "Material.002") o.material = headMat
         if (o.name.startsWith("Tail")) o.material = tailMat
       }
       // The cab camera sits behind this glass; its sky reflection would wash out the whole view.
-      if (/^(Windshield|DoorGlass)/.test(o.name)) cabGlass.push(o)
+      if (o.isMesh && (o.material === finish.glass || /^(Windshield|DoorGlass)/.test(o.name))) cabGlass.push(o)
       if (o.name.startsWith("Spin")) spinners.push(o)
       if (o.name === "SteerL" || o.name === "SteerR") steer.push(o)
     })
@@ -309,13 +315,13 @@ export function createTruckView(color = "#8e1b1b") {
   // Two dipped heads, plus a wide dim fill so the road in front of the bumper is visible.
   const beams = [-0.95, 0.95].map((x) => {
     const beam = new THREE.SpotLight("#fff1d4", 0, 78, 0.46, 0.42, 1.15)
-    beam.position.set(x, 1.08, 6.5)                 // just ahead of the model's HeadL/HeadR lamps
+    beam.position.set(x, 1.15, 7.55)                // just ahead of the headlamps
     beam.target.position.set(x * 0.25, -2.5, 46)
     g.add(beam, beam.target)
     return beam
   })
   const fill = new THREE.SpotLight("#e7eef8", 0, 28, 1.15, 0.85, 1.5)
-  fill.position.set(0, 1.3, 6.65)
+  fill.position.set(0, 1.3, 7.75)
   fill.target.position.set(0, -0.4, 16)
   g.add(fill, fill.target)
 

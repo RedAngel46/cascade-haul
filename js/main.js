@@ -563,8 +563,8 @@ function updateCamera(dt, time) {
     camera.lookAt(v1.x, v1.y + 1.2, v1.z)
   } else if (state.cam === 1) {
     view.group.updateMatrixWorld()
-    const eye = view.group.localToWorld(v1.set(0.55, 2.42, 3.05))
-    const look = view.group.localToWorld(v2.set(0.55 + Math.sin(orbitYaw) * Math.cos(orbitPitch), 2.42 - 0.25 + Math.sin(orbitPitch), 3.05 + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
+    const eye = view.group.localToWorld(v1.set(0.6, 2.6, 4.95))
+    const look = view.group.localToWorld(v2.set(0.6 + Math.sin(orbitYaw) * Math.cos(orbitPitch), 2.6 - 0.2 + Math.sin(orbitPitch), 4.95 + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
     camera.position.copy(eye)
     camera.up.set(0, 1, 0).applyQuaternion(view.group.quaternion)
     camera.lookAt(look)
