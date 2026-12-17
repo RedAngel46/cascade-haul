@@ -81,6 +81,8 @@ def apply_tf(ob, rot=False):
 def parent_keep(ob, parent):
     if parent is None:
         return ob
+    # A new empty's matrix stays at the origin until the view layer updates.
+    bpy.context.view_layer.update()
     mw = ob.matrix_world.copy()
     ob.parent = parent
     ob.matrix_world = mw
@@ -330,22 +332,25 @@ def flat_fender(side, stations):
 
 
 def wheel(parent, x, z):
-    """22.5 inch disc wheel. Tyre radius 0.52 sits on the ground (centre y = 0.52)."""
+    """11R22.5. Overall radius 0.52, so the tyre sits on the ground (centre y = 0.52).
+    The bead is near the 22.5 inch rim (radius ~0.29). A thin ring here is what
+    made the wheel look like a small disc."""
     y = 0.52
     side = 1 if x > 0 else -1
     profile = [
-        (-0.140, 0.455),
-        (-0.112, 0.498),
-        (-0.082, 0.514),
-        (-0.050, 0.519),
-        (-0.028, 0.520),
-        (-0.010, 0.502),
-        (0.010, 0.520),
-        (0.030, 0.502),
-        (0.050, 0.520),
-        (0.078, 0.518),
-        (0.108, 0.508),
-        (0.140, 0.468),
+        (-0.145, 0.300),
+        (-0.128, 0.345),
+        (-0.100, 0.430),
+        (-0.062, 0.505),
+        (-0.038, 0.520),
+        (-0.018, 0.500),
+        (0.000, 0.520),
+        (0.018, 0.500),
+        (0.038, 0.520),
+        (0.062, 0.505),
+        (0.100, 0.430),
+        (0.128, 0.345),
+        (0.145, 0.300),
     ]
     segs = 22
     bm = bmesh.new()
@@ -406,9 +411,10 @@ def wheel(parent, x, z):
         shade_smooth(ob)
         return parent_keep(ob, parent)
 
-    ring_mesh("Lip", face, face - side * 0.02, 0.30, 0.355, M_RIM)
-    ring_mesh("Dish", face - side * 0.012, dish, 0.255, 0.305, M_RIM)
-    cylinder("Drum", 0.27, 0.03, M_DARK, x + side * 0.005, y, z, "x", parent, 24)
+    # Flange sits in the bead. The sidewall bulges out past it to 0.52.
+    ring_mesh("Lip", face, face - side * 0.016, 0.255, 0.318, M_RIM)
+    ring_mesh("Dish", face - side * 0.012, dish, 0.145, 0.262, M_RIM)
+    cylinder("Drum", 0.16, 0.028, M_DARK, x + side * 0.004, y, z, "x", parent, 24)
 
     spokes = 6
     bm = bmesh.new()
@@ -416,7 +422,7 @@ def wheel(parent, x, z):
         a0 = math.tau * i / spokes + 0.15
         a1 = a0 + math.tau / spokes * 0.30
         quad_v = []
-        for a, radius in ((a0, 0.145), (a1, 0.145), (a1, 0.25), (a0, 0.25)):
+        for a, radius in ((a0, 0.095), (a1, 0.095), (a1, 0.22), (a0, 0.22)):
             quad_v.append((x + dish, y + radius * math.cos(a), z + radius * math.sin(a)))
         vf = [bm.verts.new(T(*p)) for p in quad_v]
         vb = [bm.verts.new(T(p[0] - side * 0.012, p[1], p[2])) for p in quad_v]
@@ -432,30 +438,31 @@ def wheel(parent, x, z):
     web = link_mesh("Web", bm, M_RIM)
     parent_keep(web, parent)
 
-    cylinder("Hub", 0.105, 0.045, M_RIM, x + side * 0.055, y, z, "x", parent, 20)
-    cylinder("Cap", 0.055, 0.02, M_CHROME, x + side * 0.082, y, z, "x", parent, 16)
-    for i in range(10):
-        a = math.tau * i / 10
+    cylinder("Hub", 0.072, 0.04, M_RIM, x + side * 0.048, y, z, "x", parent, 16)
+    cylinder("Cap", 0.038, 0.016, M_CHROME, x + side * 0.072, y, z, "x", parent, 12)
+    for i in range(8):
+        a = math.tau * i / 8
         cylinder(
-            "Lug", 0.022, 0.036, M_CHROME,
-            x + side * 0.078, y + math.cos(a) * 0.145, z + math.sin(a) * 0.145,
-            "x", parent, 8,
+            "Lug", 0.016, 0.028, M_CHROME,
+            x + side * 0.068, y + math.cos(a) * 0.105, z + math.sin(a) * 0.105,
+            "x", parent, 6,
         )
 
 
 def build():
     # Frame. Rails run from just behind the tandem to under the radiator.
     for s in (-1, 1):
-        box("Rail", 0.12, 0.26, 7.60, M_DARK, s * 0.42, 0.68, 3.40)
-    for z in (0.05, 2.0, 4.0, 6.90):
+        # Ends under the bumper. A longer rail stuck out past the grille.
+        box("Rail", 0.12, 0.26, 6.9, M_DARK, s * 0.42, 0.68, 2.70)
+    for z in (0.05, 2.0, 4.0, 6.05):
         box("Cross", 0.84, 0.08, 0.12, M_DARK, 0, 0.62, z)
     box("Deck", 1.15, 0.05, 1.15, M_DARK, 0, 1.02, 0.55)
 
     # Hardware under the hood. Hidden once the shell is on; visible through the grille.
-    box("Block", 0.72, 0.48, 1.05, M_METAL, 0, 1.02, 5.70, bevel_w=0.02)
-    cylinder("Turbo", 0.11, 0.24, M_CHROME, 0.42, 1.20, 6.15, "z", verts=12)
-    box("Radiator", 0.95, 0.72, 0.08, M_DARK, 0, 1.26, 7.22)
-    cylinder("Fan", 0.28, 0.06, M_DARK, 0, 1.26, 7.08, "z", verts=8)
+    box("Block", 0.68, 0.42, 0.95, M_METAL, 0, 0.98, 5.35, bevel_w=0.02)
+    cylinder("Turbo", 0.10, 0.22, M_CHROME, 0.38, 1.12, 5.85, "z", verts=12)
+    box("Radiator", 0.72, 0.55, 0.06, M_DARK, 0, 1.08, 6.36)
+    cylinder("Fan", 0.24, 0.05, M_DARK, 0, 1.08, 6.22, "z", verts=8)
     box("Gearbox", 0.38, 0.32, 0.7, M_METAL, 0, 0.72, 4.35, bevel_w=0.015)
     cylinder("Shaft", 0.05, 3.3, M_METAL, 0, 0.58, 2.15, "z", verts=10)
     cylinder("Diff", 0.26, 0.32, M_METAL, 0, 0.48, 0.0, "x", verts=16)
@@ -465,126 +472,129 @@ def build():
     for s in (-1, 1):
         cylinder("AirTank", 0.11, 0.7, M_METAL, s * 0.28, 0.42, 1.7, "z", verts=12)
 
-    # One shell. The bottom stays up at the belt so the tanks and steps show from the side.
-    # The roof itself rises to the 4.05 fairing and slopes down to the header.
+    # Two shells so the sleeper stays a flat raised roof instead of one dome.
+    # No subdivision: a bevel is enough, and a subsurf melted the roof step.
+    sleeper = [
+        (-0.28, 1.16, 1.42, 3.05, 0.04, 0.0),
+        (0.15, 1.20, 1.36, 3.88, 0.035, 0.008),
+        (1.15, 1.20, 1.34, 3.98, 0.03, 0.01),
+        (1.95, 1.20, 1.34, 3.96, 0.03, 0.006),
+        (2.22, 1.20, 1.36, 3.55, 0.03, 0.0),
+        (2.40, 1.20, 1.36, 3.15, 0.03, 0.0),
+    ]
+    loft("Sleeper", sleeper, M_PAINT, level=0, bevel_w=0.02)
     cab = [
-        (0.55, 1.16, 1.42, 3.12, 0.18, 0.04),
-        (0.72, 1.18, 1.38, 3.32, 0.16, 0.045),
-        (1.45, 1.22, 1.40, 3.62, 0.14, 0.04),
-        (2.15, 1.24, 1.42, 3.82, 0.12, 0.03),
-        (2.75, 1.24, 1.48, 4.00, 0.11, 0.025),
-        (3.25, 1.24, 1.52, 4.05, 0.10, 0.02),
-        (3.65, 1.22, 1.50, 3.78, 0.10, 0.016),
-        (3.92, 1.18, 1.48, 3.38, 0.10, 0.012),
-        (4.08, 1.16, 1.46, 3.12, 0.10, 0.008),
+        (2.15, 1.20, 1.36, 3.12, 0.03, 0.0),
+        (3.15, 1.22, 1.32, 3.14, 0.03, 0.0),
+        (3.65, 1.16, 1.38, 2.82, 0.035, 0.0),
+        (4.10, 1.08, 1.46, 2.28, 0.04, 0.0),
     ]
-    loft("Cab", cab, M_PAINT, level=2, bevel_w=0.018)
+    loft("Cab", cab, M_PAINT, level=0, bevel_w=0.02)
 
-    # Long nose. The top stays near the door beltline and only drops at the grille.
+    # Hood rises into the windshield base. Steer axle stays at z=5.6, near the
+    # front of the fender. About 2.5 m from the cowl to the grille.
     hood = [
-        (3.90, 1.24, 1.22, 2.16, 0.10, 0.02),
-        (4.15, 1.24, 1.18, 2.14, 0.10, 0.025),
-        (4.80, 1.20, 1.14, 2.10, 0.09, 0.03),
-        (5.50, 1.12, 1.10, 2.06, 0.08, 0.028),
-        (6.20, 1.02, 1.06, 2.02, 0.07, 0.022),
-        (6.80, 0.92, 1.00, 1.96, 0.06, 0.016),
-        (7.25, 0.84, 0.92, 1.86, 0.05, 0.012),
-        (7.50, 0.78, 0.82, 1.72, 0.045, 0.01),
+        (3.70, 1.14, 1.22, 2.20, 0.04, 0.0),
+        (4.15, 1.08, 1.12, 1.95, 0.04, 0.008),
+        (4.75, 1.00, 1.06, 1.84, 0.035, 0.01),
+        (5.30, 0.92, 1.00, 1.74, 0.032, 0.008),
+        (5.85, 0.84, 0.94, 1.64, 0.03, 0.006),
+        (6.25, 0.74, 0.86, 1.52, 0.028, 0.004),
+        (6.50, 0.64, 0.78, 1.40, 0.025, 0.0),
     ]
-    loft("Hood", hood, M_PAINT, level=2, bevel_w=0.016)
+    loft("Hood", hood, M_PAINT, level=0, bevel_w=0.018)
 
-    # Outer lip is outside the rubber (front tyre ends at x=1.19, rear dual at x=1.41).
+    # Fender lip just clears the rubber. Front tyre outer face is about x=1.20,
+    # rear dual about x=1.42. A wider arch is what made the wheels look small.
     front_arch = [
-        (7.15, 1.18, 1.36, 0.66),
-        (6.70, 1.28, 1.40, 0.70),
-        (6.15, 1.36, 1.44, 0.74),
-        (5.60, 1.40, 1.46, 0.76),
-        (5.05, 1.30, 1.42, 0.74),
-        (4.60, 1.18, 1.36, 0.70),
-        (4.30, 1.12, 1.28, 0.66),
+        (6.48, 1.02, 1.24, 0.62),
+        (6.10, 1.12, 1.30, 0.64),
+        (5.60, 1.18, 1.34, 0.60),
+        (5.10, 1.10, 1.28, 0.64),
+        (4.55, 1.00, 1.18, 0.70),
     ]
-    # One flat sheet over both drive axles. A deep skirt here read as two round blobs.
+    # One flat sheet over both drive axles.
     rear_sheet = [
-        (-1.22, 1.10, 1.50, 0.84),
-        (-0.85, 1.15, 1.52, 0.82),
-        (-0.40, 1.14, 1.52, 0.82),
-        (0.05, 1.13, 1.52, 0.82),
-        (0.45, 1.14, 1.52, 0.82),
-        (0.85, 1.15, 1.52, 0.82),
-        (1.22, 1.10, 1.48, 0.86),
+        (-1.05, 1.06, 1.46, 0.78),
+        (-0.70, 1.10, 1.48, 0.76),
+        (-0.30, 1.09, 1.48, 0.76),
+        (0.10, 1.08, 1.48, 0.76),
+        (0.50, 1.09, 1.48, 0.76),
+        (0.85, 1.10, 1.48, 0.76),
+        (1.15, 1.06, 1.44, 0.78),
     ]
     for s in (-1, 1):
-        loft_loops("Fender", fender_loops(s, front_arch), M_PAINT, level=2, bevel_w=0.0)
+        loft_loops("Fender", fender_loops(s, front_arch), M_PAINT, level=1, bevel_w=0.0)
         loft_loops("Quarter", flat_fender(s, rear_sheet), M_PAINT, level=0, bevel_w=0.0)
 
-    # Two-piece windscreen. Top sits back; bottom meets the cowl.
-    # Normal points up and forward so the pane faces the road.
-    glass_n = (0.0, 0.34, 0.94)
-    for tag, x0, x1 in (("L", -1.12, -0.055), ("R", 0.055, 1.12)):
+    # Two-piece windscreen, fairly upright, sitting on the cowl.
+    glass_n = (0.0, 0.22, 0.98)
+    for tag, x0, x1 in (("L", -1.02, -0.05), ("R", 0.05, 1.02)):
         slab(
             "Windshield" + tag,
-            (x0, 2.10, 4.55), (x1, 2.10, 4.55), (x1, 3.02, 4.18), (x0, 3.02, 4.18),
+            (x0, 1.78, 4.22), (x1, 1.78, 4.22), (x1, 2.82, 4.02), (x0, 2.82, 4.02),
             glass_n, 0.016, M_GLASS,
         )
     slab(
         "PillarC",
-        (-0.045, 2.12, 4.52), (0.045, 2.12, 4.52), (0.045, 3.00, 4.20), (-0.045, 3.00, 4.20),
-        glass_n, 0.04, M_DARK,
+        (-0.04, 1.80, 4.20), (0.04, 1.80, 4.20), (0.04, 2.80, 4.02), (-0.04, 2.80, 4.02),
+        glass_n, 0.035, M_DARK,
     )
     for s in (-1, 1):
         slab(
             "Pillar",
-            (s * 1.10, 2.12, 4.52), (s * 1.18, 2.10, 4.54),
-            (s * 1.18, 3.00, 4.20), (s * 1.10, 3.04, 4.18),
-            glass_n, 0.045, M_DARK,
+            (s * 1.00, 1.80, 4.20), (s * 1.08, 1.78, 4.22),
+            (s * 1.08, 2.80, 4.04), (s * 1.00, 2.84, 4.02),
+            glass_n, 0.04, M_DARK,
         )
-        # Recessed side glass: inset just inside the shell, dark frame proud of it.
-        box("DoorFrame", 0.03, 0.84, 0.98, M_DARK, s * 1.225, 2.32, 3.55)
-        box("DoorGlass", 0.02, 0.72, 0.86, M_GLASS, s * 1.21, 2.34, 3.55)
-        box("Handle", 0.045, 0.035, 0.16, M_CHROME, s * 1.28, 1.78, 3.72, bevel_w=0.008)
-        box("SleeperFrame", 0.03, 0.40, 0.58, M_DARK, s * 1.225, 2.42, 1.65)
-        box("SleeperGlass", 0.02, 0.30, 0.46, M_GLASS, s * 1.21, 2.42, 1.65)
-        cylinder("Grab", 0.02, 0.85, M_CHROME, s * 1.28, 2.15, 2.85, "y", verts=8)
+        # Door: a shut line, a frame, and glass on the flat side of the cab.
+        box("Shut", 0.012, 1.35, 0.018, M_DARK, s * 1.235, 2.15, 2.88)
+        box("Shut", 0.012, 1.35, 0.018, M_DARK, s * 1.235, 2.15, 4.02)
+        box("DoorFrame", 0.02, 0.95, 0.92, M_DARK, s * 1.24, 2.28, 3.45)
+        box("DoorGlass", 0.015, 0.78, 0.72, M_GLASS, s * 1.228, 2.32, 3.42)
+        box("Handle", 0.04, 0.03, 0.16, M_CHROME, s * 1.26, 1.72, 3.85, bevel_w=0.006)
+        box("SleeperFrame", 0.02, 0.36, 0.52, M_DARK, s * 1.23, 2.35, 1.35)
+        box("SleeperGlass", 0.015, 0.26, 0.40, M_GLASS, s * 1.22, 2.35, 1.35)
+        cylinder("Grab", 0.018, 0.72, M_CHROME, s * 1.27, 1.85, 2.95, "y", verts=8)
 
     slab(
         "Visor",
-        (-1.15, 3.12, 4.62), (1.15, 3.12, 4.62), (1.15, 3.18, 4.28), (-1.15, 3.18, 4.28),
-        (0.0, 0.85, 0.2), 0.035, M_DARK,
+        (-1.05, 2.92, 4.28), (1.05, 2.92, 4.28), (1.05, 2.98, 4.02), (-1.05, 2.98, 4.02),
+        (0.0, 0.9, 0.15), 0.03, M_DARK,
     )
     slab(
         "Deflector",
-        (-0.36, 1.90, 6.95), (0.36, 1.90, 6.95), (0.30, 2.06, 6.62), (-0.30, 2.06, 6.62),
-        (0.0, 0.55, 0.84), 0.012, M_DARK,
+        (-0.32, 1.55, 6.05), (0.32, 1.55, 6.05), (0.26, 1.70, 5.78), (-0.26, 1.70, 5.78),
+        (0.0, 0.6, 0.8), 0.012, M_DARK,
     )
 
-    # Tall chrome grille on the nose. The bumper's front face is flush with it.
-    box("GrilleBack", 0.70, 0.78, 0.03, M_DARK, 0, 1.26, 7.42)
-    box("Surround", 0.78, 0.045, 0.04, M_CHROME, 0, 1.62, 7.52, bevel_w=0.008)
-    box("Surround", 0.78, 0.045, 0.04, M_CHROME, 0, 0.90, 7.52, bevel_w=0.008)
-    box("Surround", 0.04, 0.76, 0.04, M_CHROME, -0.38, 1.26, 7.52, bevel_w=0.008)
-    box("Surround", 0.04, 0.76, 0.04, M_CHROME, 0.38, 1.26, 7.52, bevel_w=0.008)
-    for i in range(9):
-        box("Bar", 0.016, 0.66, 0.018, M_CHROME, -0.30 + i * 0.075, 1.26, 7.50)
+    # Plain rectangular grille. No badge. Bumper face is flush with the surround.
+    box("GrilleBack", 0.62, 0.70, 0.03, M_DARK, 0, 1.12, 6.46)
+    box("Surround", 0.70, 0.04, 0.035, M_CHROME, 0, 1.44, 6.54, bevel_w=0.006)
+    box("Surround", 0.70, 0.04, 0.035, M_CHROME, 0, 0.80, 6.54, bevel_w=0.006)
+    box("Surround", 0.035, 0.68, 0.035, M_CHROME, -0.33, 1.12, 6.54, bevel_w=0.006)
+    box("Surround", 0.035, 0.68, 0.035, M_CHROME, 0.33, 1.12, 6.54, bevel_w=0.006)
+    for i in range(7):
+        box("Bar", 0.014, 0.58, 0.016, M_CHROME, -0.24 + i * 0.08, 1.12, 6.52)
 
-    box("Bumper", 2.16, 0.14, 0.08, M_CHROME, 0, 0.68, 7.44, bevel_w=0.012)
-    box("Valance", 1.90, 0.07, 0.05, M_DARK, 0, 0.54, 7.40, bevel_w=0.006)
+    box("Bumper", 2.05, 0.16, 0.08, M_CHROME, 0, 0.58, 6.56, bevel_w=0.01)
+    box("Valance", 1.70, 0.06, 0.05, M_DARK, 0, 0.42, 6.52, bevel_w=0.004)
 
     for s, tag in ((-1, "L"), (1, "R")):
-        # Headlamps set into the front of the fender, just ahead of the arch.
-        cylinder("Bucket", 0.11, 0.07, M_DARK, s * 1.02, 1.22, 6.72, "z", verts=16)
-        cylinder("Bezel", 0.105, 0.03, M_CHROME, s * 1.02, 1.22, 6.82, "z", verts=16)
-        cylinder("Head" + tag, 0.08, 0.025, M_HEAD, s * 1.02, 1.22, 6.88, "z", verts=16)
-        box("Turn" + tag, 0.10, 0.045, 0.02, M_AMBER, s * 0.88, 0.68, 7.46)
-        box("Tail" + tag, 0.16, 0.10, 0.04, M_TAIL, s * 0.95, 1.70, 0.48)
+        # Lamps in the front of the fender, just ahead of the steer tyre.
+        cylinder("Bucket", 0.11, 0.06, M_DARK, s * 0.95, 1.08, 6.28, "z", verts=16)
+        cylinder("Bezel", 0.10, 0.025, M_CHROME, s * 0.95, 1.08, 6.36, "z", verts=16)
+        cylinder("Head" + tag, 0.075, 0.02, M_HEAD, s * 0.95, 1.08, 6.42, "z", verts=16)
+        box("Turn" + tag, 0.16, 0.05, 0.02, M_AMBER, s * 0.72, 0.58, 6.58)
+        box("Tail" + tag, 0.18, 0.10, 0.03, M_TAIL, s * 0.85, 1.55, -0.32)
 
-        # West-coast mirror. Glass is one plane, normal toward -Z, UV 0–1.
-        head = empty("Mirror" + tag, s * 1.62, 2.35, 3.92)
-        box("Arm", 0.04, 0.04, 0.55, M_DARK, s * 1.40, 2.72, 4.15, parent=head)
-        box("Arm", 0.28, 0.04, 0.04, M_DARK, s * 1.55, 2.72, 3.92, parent=head)
-        box("MirrorHead", 0.08, 0.46, 0.20, M_DARK, s * 1.62, 2.35, 3.96, parent=head, bevel_w=0.01)
-        w, h = 0.16, 0.36
-        cx, cy, cz = s * 1.62, 2.35, 3.86
-        # BL, TL, TR, BR winds a game normal of -Z. UV covers the pane once.
+        # Mirror just outside the cab, not a long way past the tyres.
+        head = empty("Mirror" + tag, s * 1.48, 2.15, 3.85)
+        box("Arm", 0.035, 0.035, 0.42, M_DARK, s * 1.32, 2.55, 4.05, parent=head)
+        box("Arm", 0.22, 0.035, 0.035, M_DARK, s * 1.42, 2.55, 3.85, parent=head)
+        box("MirrorHead", 0.07, 0.42, 0.18, M_DARK, s * 1.48, 2.15, 3.88, parent=head, bevel_w=0.008)
+        w, h = 0.14, 0.32
+        cx, cy, cz = s * 1.48, 2.15, 3.78
         quad(
             "MirrorGlass" + tag,
             (cx - w / 2, cy - h / 2, cz),
@@ -596,40 +606,38 @@ def build():
             head,
         )
 
-        # Wiper pivot is the empty. The blade is a child, parked along the cowl.
-        pivot = empty("Wiper" + tag, s * 0.42, 2.12, 4.48)
-        box("WiperBlade", 0.025, 0.02, 0.52, M_DARK, s * 0.42 - s * 0.22, 2.16, 4.55, parent=pivot)
+        pivot = empty("Wiper" + tag, s * 0.38, 1.82, 4.16)
+        box("WiperBlade", 0.02, 0.016, 0.48, M_DARK, s * 0.38 - s * 0.2, 1.86, 4.22, parent=pivot)
 
-        # Stack stands beside the door, clear of the tank and the tandem fender.
-        cylinder("Stack", 0.065, 2.15, M_CHROME, s * 1.42, 2.28, 4.15, "y", verts=12)
-        box("HeatShield", 0.04, 0.85, 0.14, M_DARK, s * 1.32, 1.90, 4.15)
-        cylinder("Exhaust" + tag, 0.085, 0.07, M_CHROME, s * 1.42, 3.42, 4.15, "y", verts=12)
+        # Stack beside the sleeper, below the fairing.
+        cylinder("Stack", 0.055, 1.85, M_CHROME, s * 1.32, 2.15, 2.15, "y", verts=12)
+        box("HeatShield", 0.03, 0.7, 0.12, M_DARK, s * 1.24, 1.85, 2.15)
+        cylinder("Exhaust" + tag, 0.075, 0.06, M_CHROME, s * 1.32, 3.12, 2.15, "y", verts=12)
 
-        # Skirt runs up into the cab so the side view has no gap onto the frame.
-        # The tank sits further out, so it still reads in front of the panel.
-        box("Skirt", 0.05, 1.32, 3.08, M_PAINT, s * 1.26, 1.10, 2.82)
-        box("Rub", 0.055, 0.05, 3.08, M_DARK, s * 1.29, 0.46, 2.82)
-        cylinder("Tank", 0.30, 1.62, M_CHROME, s * 1.36, 0.78, 2.05, "z", verts=20)
-        for tz in (1.50, 2.60):
-            box("Strap", 0.02, 0.62, 0.05, M_DARK, s * 1.65, 0.78, tz)
-        cylinder("Cap", 0.055, 0.03, M_CHROME, s * 1.68, 0.96, 2.05, "x", verts=10)
-        box("Stringer", 0.035, 1.16, 0.045, M_METAL, s * 1.34, 0.96, 3.48)
-        box("Step", 0.36, 0.032, 0.18, M_METAL, s * 1.46, 0.46, 3.40, bevel_w=0.006)
-        box("Step", 0.32, 0.032, 0.16, M_CHROME, s * 1.44, 0.78, 3.48, bevel_w=0.006)
-        box("Step", 0.28, 0.032, 0.15, M_CHROME, s * 1.42, 1.10, 3.56, bevel_w=0.006)
-        box("Step", 0.24, 0.032, 0.14, M_CHROME, s * 1.40, 1.42, 3.64, bevel_w=0.006)
-        box("Mudflap", 0.46, 0.62, 0.025, M_RUBBER, s * 1.12, 0.48, -1.22)
-        cylinder("FlapBar", 0.02, 0.5, M_METAL, s * 1.12, 0.80, -1.22, "x", verts=8)
-        cylinder("Horn", 0.04, 0.62, M_CHROME, s * 1.22, 3.22, 3.55, "z", verts=10)
-        cylinder("Bell", 0.075, 0.10, M_CHROME, s * 1.22, 3.24, 3.90, "z", verts=12)
+        # Low skirt. The tank and the steps stay visible beside it.
+        box("Skirt", 0.04, 0.48, 1.7, M_PAINT, s * 1.16, 0.78, 2.35)
+        box("Rub", 0.045, 0.04, 1.7, M_DARK, s * 1.19, 0.52, 2.35)
+        cylinder("Tank", 0.22, 1.15, M_CHROME, s * 0.98, 0.78, 2.15, "z", verts=16)
+        for tz in (1.75, 2.55):
+            box("Strap", 0.015, 0.46, 0.04, M_DARK, s * 1.20, 0.78, tz)
+        cylinder("Cap", 0.04, 0.025, M_CHROME, s * 1.22, 0.92, 2.15, "x", verts=8)
+        box("Stringer", 0.03, 0.85, 0.04, M_METAL, s * 1.22, 0.85, 3.35)
+        box("Step", 0.28, 0.028, 0.16, M_METAL, s * 1.28, 0.48, 3.25, bevel_w=0.004)
+        box("Step", 0.24, 0.028, 0.14, M_CHROME, s * 1.26, 0.78, 3.35, bevel_w=0.004)
+        box("Step", 0.22, 0.028, 0.13, M_CHROME, s * 1.24, 1.08, 3.45, bevel_w=0.004)
+        box("Mudflap", 0.42, 0.55, 0.02, M_RUBBER, s * 1.15, 0.42, -1.15)
+        cylinder("FlapBar", 0.016, 0.44, M_METAL, s * 1.15, 0.70, -1.15, "x", verts=8)
+        cylinder("Horn", 0.035, 0.55, M_CHROME, s * 0.55, 3.22, 2.85, "z", verts=10)
+        cylinder("Bell", 0.065, 0.08, M_CHROME, s * 0.55, 3.24, 3.16, "z", verts=12)
 
-    for i, x in enumerate((-0.84, -0.42, 0.0, 0.42, 0.84)):
-        cylinder("Marker%d" % (i + 1), 0.038, 0.03, M_AMBER, x, 4.08, 3.22, "z", verts=10)
+    for i, x in enumerate((-0.7, -0.35, 0.0, 0.35, 0.7)):
+        cylinder("Marker%d" % (i + 1), 0.035, 0.025, M_AMBER, x, 4.06, 1.55, "z", verts=8)
 
-    cylinder("Fifth", 0.48, 0.07, M_METAL, 0, 1.12, 0.35, "y", verts=20)
-    cylinder("King", 0.09, 0.05, M_CHROME, 0, 1.18, 0.35, "y", verts=12)
+    cylinder("Fifth", 0.42, 0.06, M_METAL, 0, 1.12, 0.35, "y", verts=20)
+    cylinder("King", 0.08, 0.04, M_CHROME, 0, 1.18, 0.35, "y", verts=12)
 
     # Steer pivots and spinning hubs. Local X is the axle after export.
+    # Spots stay put: front axle z=5.6, drive axles z=±0.65 (1.3 m apart).
     for s, tag in ((-1, "L"), (1, "R")):
         steer = empty("Steer" + tag, s * 1.05, 0.52, 5.6)
         spin = empty("SpinF" + tag, s * 1.05, 0.52, 5.6, steer)
@@ -639,6 +647,54 @@ def build():
             spin = empty("Spin" + axle + tag, s * 1.1, 0.52, z)
             wheel(spin, s * 0.93, z)
             wheel(spin, s * 1.27, z)
+    interior()
+
+
+def interior():
+    """Cab contents under one empty. The game hides its old boxes and uses this."""
+    root = empty("Interior", 0, 0, 0)
+    box("Dash", 1.85, 0.26, 0.32, M_DARK, 0.05, 1.58, 3.82, parent=root, bevel_w=0.008)
+    box("DashPad", 1.65, 0.035, 0.18, M_DARK, 0.05, 1.72, 3.96, parent=root)
+    # Faces the driver (normal toward -Z). UV fills the cluster once.
+    quad(
+        "Gauges",
+        (0.28, 1.74, 3.98),
+        (0.28, 1.96, 3.90),
+        (0.84, 1.96, 3.90),
+        (0.84, 1.74, 3.98),
+        M_DARK,
+        ((0, 0), (0, 1), (1, 1), (1, 0)),
+        root,
+    )
+    hub = empty("SteeringWheel", 0.55, 2.05, 3.72, root)
+    bpy.ops.mesh.primitive_torus_add(
+        major_radius=0.19,
+        minor_radius=0.016,
+        major_segments=22,
+        minor_segments=8,
+        location=T(0.55, 2.05, 3.72),
+    )
+    rim = bpy.context.active_object
+    rim.name = "WheelRim"
+    rim.rotation_euler = (math.pi / 2, 0, 0)
+    apply_tf(rim, rot=True)
+    rim.data.materials.append(M_DARK)
+    shade_smooth(rim)
+    parent_keep(rim, hub)
+    box("Spoke", 0.32, 0.018, 0.012, M_DARK, 0.55, 2.05, 3.72, parent=hub)
+    box("Spoke", 0.018, 0.26, 0.012, M_DARK, 0.55, 1.98, 3.72, parent=hub)
+    cylinder("Column", 0.032, 0.38, M_DARK, 0.55, 1.78, 3.82, "y", parent=root, verts=8)
+    cylinder("Shifter", 0.016, 0.32, M_DARK, 0.18, 1.72, 3.55, "y", parent=root, verts=6)
+    cylinder("Knob", 0.028, 0.04, M_CHROME, 0.18, 1.90, 3.55, "y", parent=root, verts=8)
+    for x in (0.42, 0.55, 0.68):
+        box("Pedal", 0.06, 0.10, 0.04, M_METAL, x, 1.42, 4.02, parent=root)
+    for x in (0.52, -0.42):
+        box("Cushion", 0.46, 0.12, 0.46, M_DARK, x, 1.48, 3.15, parent=root, bevel_w=0.01)
+        box("Back", 0.44, 0.62, 0.10, M_DARK, x, 1.88, 2.94, parent=root, bevel_w=0.01)
+    box("Curtain", 1.9, 1.15, 0.02, M_DARK, 0.05, 2.15, 2.45, parent=root)
+    box("Bunk", 1.7, 0.12, 0.7, M_DARK, 0.0, 1.55, 1.15, parent=root, bevel_w=0.008)
+    for s in (-1, 1):
+        box("DoorCard", 0.02, 0.7, 0.85, M_DARK, s * 1.08, 1.7, 3.4, parent=root)
 
 
 def mesh_stats():
@@ -685,6 +741,7 @@ def validate():
         "SpinFL", "SpinFR", "SpinAL", "SpinAR", "SpinBL", "SpinBR",
         "MirrorL", "MirrorR", "MirrorGlassL", "MirrorGlassR",
         "WiperL", "WiperR", "ExhaustL", "ExhaustR",
+        "Interior", "SteeringWheel", "Gauges",
     ]
     missing = [n for n in needed if n not in names]
     markers = [n for n in names if n.startswith("Marker")]
