@@ -219,6 +219,39 @@ function wheel(parent, x, z, spinners) {
   return pivot
 }
 
+/** The instrument cluster: speedometer and tachometer with ticks, plus small fuel and air gauges. */
+function gaugeFace() {
+  const c = document.createElement("canvas"); c.width = 640; c.height = 256
+  const g = c.getContext("2d")
+  g.fillStyle = "#0c0d0f"; g.fillRect(0, 0, 640, 256)
+  const dial = (cx, cy, r, from, to, major, label, needle) => {
+    g.fillStyle = "#16181b"; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill()
+    g.strokeStyle = "#8a8f96"; g.lineWidth = 3; g.stroke()
+    const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25
+    for (let i = 0; i <= major * 2; i++) {
+      const a = a0 + (a1 - a0) * (i / (major * 2)), big = i % 2 === 0
+      g.strokeStyle = "#f2efe6"; g.lineWidth = big ? 3 : 1.5
+      g.beginPath(); g.moveTo(cx + Math.cos(a) * r * (big ? 0.78 : 0.85), cy + Math.sin(a) * r * (big ? 0.78 : 0.85))
+      g.lineTo(cx + Math.cos(a) * r * 0.93, cy + Math.sin(a) * r * 0.93); g.stroke()
+      if (big) {
+        g.fillStyle = "#f2efe6"; g.font = `bold ${Math.round(r * 0.16)}px Arial`; g.textAlign = "center"; g.textBaseline = "middle"
+        g.fillText(String(Math.round(from + (to - from) * (i / (major * 2)))), cx + Math.cos(a) * r * 0.62, cy + Math.sin(a) * r * 0.62)
+      }
+    }
+    g.fillStyle = "#ffb347"; g.font = `${Math.round(r * 0.13)}px Arial`; g.fillText(label, cx, cy + r * 0.45)
+    const a = a0 + (a1 - a0) * needle
+    g.strokeStyle = "#ff5a2a"; g.lineWidth = 4; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8); g.stroke()
+    g.fillStyle = "#2a2d31"; g.beginPath(); g.arc(cx, cy, r * 0.09, 0, Math.PI * 2); g.fill()
+  }
+  dial(170, 128, 112, 0, 80, 4, "MPH", 0.0)
+  dial(470, 128, 112, 0, 25, 5, "RPM ×100", 0.28)
+  dial(320, 78, 46, 0, 1, 1, "FUEL", 0.8)
+  dial(320, 190, 46, 0, 150, 1, "AIR PSI", 0.82)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.flipY = false
+  t.repeat.x = -1; t.offset.x = 1 // the Gauges plane's u runs right to left as seen from the seat
+  return t
+}
+
 /** Tractor model. Origin: ground under the middle of the drive axles; +z forward.
  *  The body is the Blender file models/tractor.glb (cabin, hood, engine, transmission, wheels). */
 export function createTruckView(color = "#8e1b1b") {
@@ -229,8 +262,7 @@ export function createTruckView(color = "#8e1b1b") {
   // Cab interior: Neon's Interior and SteeringWheel parts, moved in here once the model loads.
   // Only shown in the cab camera. The gauge cluster gets a lit dial face.
   const inside = new THREE.Group()
-  const gaugeMat = new THREE.MeshBasicMaterial({ map: signTexture([{ text: "◐  ◑  ◒", size: 90 }], { bg: "#111", fg: "#ffcf6a", w: 256, h: 96 }) })
-  gaugeMat.map.flipY = false
+  const gaugeMat = new THREE.MeshBasicMaterial({ map: gaugeFace() })
   const wheelSpin = new THREE.Group()
   inside.visible = false
   g.add(inside)
