@@ -101,8 +101,12 @@ export function createTraffic(scene, count = 18) {
         else place(c)
       }
       // Bumps with the truck.
+      // Bumps with the truck: a hull point inside the car's own footprint (its box, not a circle,
+      // so passing an oncoming car in your own lane never counts as a crash).
+      const fx = Math.sin(c.heading), fz = Math.cos(c.heading)
       for (const [x, z] of hull) {
-        if ((x - c.x) ** 2 + (z - c.z) ** 2 < (c.half + 0.6) ** 2) { hits.push(c); c.hold = 2.5; break }
+        const dx = x - c.x, dz = z - c.z
+        if (Math.abs(dx * fx + dz * fz) < c.half + 0.15 && Math.abs(dx * fz - dz * fx) < 1.05) { hits.push(c); c.hold = 2.5; break }
       }
     }
     for (const c of cars) {

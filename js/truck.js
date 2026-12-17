@@ -23,7 +23,7 @@ export const CARGO = [
 ]
 
 export function createTruck(x, z, heading) {
-  return { x, z, heading, y: 0, pitch: 0, roll: 0, speed: 0, steer: 0, gear: 1, rpm: 650, shift: 0, throttle: 0, brake: 0,
+  return { x, z, heading, y: 0, pitch: 0, roll: 0, speed: 0, steer: 0, wheel: 0, gear: 1, rpm: 650, shift: 0, throttle: 0, brake: 0,
     fuel: TANK, damage: 0, odo: 0, paved: true, trailer: null, wheelSpin: 0, impact: 0 }
 }
 
@@ -39,7 +39,7 @@ export function attachTrailer(t, cargo) {
 export function hullPoints(t) {
   const pts = []
   const fx = Math.sin(t.heading), fz = Math.cos(t.heading)
-  for (const [f, s] of [[7.55, 1.3], [7.55, -1.3], [3.95, 1.6], [3.95, -1.6], [-1.3, 1.3], [-1.3, -1.3]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
+  for (const [f, s] of [[7.55, 1.25], [7.55, -1.25], [3.95, 1.3], [3.95, -1.3], [-1.3, 1.25], [-1.3, -1.25]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t), gx = Math.sin(tr.heading), gz = Math.cos(tr.heading)
     for (const [f, s] of [[0.9, 1.25], [0.9, -1.25], [-7, 1.3], [-7, -1.3], [-15.2, 1.3], [-15.2, -1.3]]) pts.push([h.x + gx * f + gz * s, h.z + gz * f - gx * s])
@@ -54,11 +54,14 @@ export function stepTruck(t, input, dt, blockedAt) {
   const v = t.speed, av = Math.abs(v)
   const mass = t.trailer ? 1 + t.trailer.cargo.mass : 1
 
-  // Steering: slower and narrower at speed; self-centres when released.
-  const maxSteer = lerp(0.62, 0.09, clamp(av / 25, 0, 1))
-  const target = input.steer * maxSteer
-  const rate = input.steer === 0 ? 2.2 : 1.5
-  t.steer += clamp(target - t.steer, -rate * dt, rate * dt)
+  // Steering like a real wheel: holding a key turns the wheel gradually (about 1.2 s to full lock),
+  // releasing lets it unwind. Lock is limited so the turn never asks for more than ~3.2 m/s² of
+  // sideways grip, which is what keeps a 40-tonne rig from swerving lane to lane at highway speed.
+  t.wheel ??= 0
+  const wheelRate = input.steer === 0 ? 1.6 : Math.sign(input.steer) !== Math.sign(t.wheel) && t.wheel !== 0 ? 2.2 : 0.85
+  t.wheel += clamp(input.steer - t.wheel, -wheelRate * dt, wheelRate * dt)
+  const maxSteer = Math.min(0.62, Math.atan((3.2 * WB) / Math.max(1, v * v)))
+  t.steer += clamp(t.wheel * maxSteer - t.steer, -1.2 * dt, 1.2 * dt)
 
   // Pedals.
   let throttle = 0, brake = 0

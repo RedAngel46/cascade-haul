@@ -153,7 +153,7 @@ function setTrailer(cargo) {
 
 function moveTo(ti) {
   const p = yardPose(ti), cargo = truck.trailer && truck.trailer.cargo
-  Object.assign(truck, { x: p.x, z: p.z, heading: p.heading, speed: 0, steer: 0 })
+  Object.assign(truck, { x: p.x, z: p.z, heading: p.heading, speed: 0, steer: 0, wheel: 0 })
   truck.y = groundAt(p.x, p.z).y
   setTrailer(cargo)
   state.snapCam = true
@@ -279,13 +279,16 @@ addEventListener("pointermove", (e) => {
 $("c").addEventListener("contextmenu", (e) => e.preventDefault())
 addEventListener("wheel", (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.2) }, { passive: true })
 
+const MOUSE_STEER = false
 function readInput() {
   input.throttle = held("throttle", keys) ? 1 : 0
   input.reverse = held("reverse", keys) ? 1 : 0
   const keySteer = (held("left", keys) ? 1 : 0) - (held("right", keys) ? 1 : 0)
   // Cursor left of center steers left. A dead zone in the middle keeps the truck straight.
+  // Mouse steering is off: with it on, wherever the cursor happened to rest kept turning the wheel,
+  // so the truck wandered left and right. Set MOUSE_STEER to bring it back.
   let mouse = 0
-  if (state.mode === "drive") {
+  if (MOUSE_STEER && state.mode === "drive") {
     const nx = (steerX / innerWidth) * 2 - 1, ax = Math.abs(nx), dead = 0.07
     if (ax > dead) mouse = -Math.sign(nx) * clamp((ax - dead) / 0.7, 0, 1)
   }
@@ -425,7 +428,7 @@ function renderControlList() {
     row(kbd("camera"), "Camera: chase, cab, top"),
     row(kbd("map"), "Map"),
     row(kbd("horn"), "Horn"),
-    row("<kbd>Mouse</kbd>", "Steer · drag to look · wheel to zoom"),
+    row("<kbd>Mouse</kbd>", "Drag to look · wheel to zoom"),
     row(kbd("pause"), "Menu"),
   ].join("")
   $("pauseHint").innerHTML = `${primary("throttle")}/${primary("reverse")} drive · ${primary("left")}/${primary("right")} steer · ${primary("brake")} parking brake · ${primary("board")} freight · ${primary("fuel")} refuel · ${primary("repair")} repair · ${primary("camera")} camera · ${primary("map")} map · ${primary("horn")} horn`

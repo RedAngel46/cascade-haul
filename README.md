@@ -17,7 +17,7 @@ Haul freight between six towns in a misty Pacific Northwest valley. Pick up a lo
 | C | Camera: chase, cab, top |
 | M | Map |
 | H | Horn |
-| Mouse | Steer. Hold the button and drag to look around |
+| Mouse | Hold the button and drag to look around |
 | Mouse wheel | Zoom |
 | Esc | Menu |
 
