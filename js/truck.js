@@ -264,7 +264,7 @@ export function createTruckView(color = "#8e1b1b") {
     glass: new THREE.MeshPhysicalMaterial({ name: "glass", color: "#0d171c", metalness: 0, roughness: 0.03, transparent: true, opacity: 0.58, side: THREE.DoubleSide }),
     dark: new THREE.MeshPhysicalMaterial({ name: "dark", color: "#141619", metalness: 0.25, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 }),
   }
-  const shiny = Object.values(finish)
+  const shiny = [...Object.values(finish), ...TRAILER_MATS]
   const ready = new GLTFLoader().loadAsync(new URL("../models/tractor.glb", import.meta.url).href).then((gltf) => {
     gltf.scene.traverse((o) => {
       if (o.isMesh) {
@@ -319,59 +319,71 @@ function trailerSide(cargo) {
     for (let x = 0; x < 1024; x += 32) { g.fillStyle = "rgba(0,0,0,0.05)"; g.fillRect(x, 0, 3, 192) }
     g.fillStyle = col; g.fillRect(0, 150, 1024, 22)
     g.font = "bold 74px 'Helvetica Neue', Arial"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(name, 512, 82)
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.flipY = false // glTF UVs
     return t
   })() })
+}
+
+/** Neon's trailers (models/trailers.glb): roots Box, Reefer, Flatbed and Tanker; the flatbed carries
+ *  Load_Lumber, Load_Steel or Load_Trees. Loaded once, then cloned per job (geometry shared). */
+let trailerKit = null
+const KIT_GEO = new Set()
+const trailerFinish = {
+  chrome: new THREE.MeshPhysicalMaterial({ name: "chrome", color: "#eef1f4", metalness: 1, roughness: 0.08 }),
+  rim: new THREE.MeshPhysicalMaterial({ name: "rim", color: "#dfe3e6", metalness: 1, roughness: 0.18, clearcoat: 0.5, clearcoatRoughness: 0.1 }),
+  metal: new THREE.MeshStandardMaterial({ name: "metal", color: "#9aa0a6", metalness: 0.85, roughness: 0.38 }),
+  dark: new THREE.MeshStandardMaterial({ name: "dark", color: "#1b1d20", metalness: 0.3, roughness: 0.6 }),
+  rubber: new THREE.MeshStandardMaterial({ name: "rubber", color: "#141414", roughness: 0.93 }),
+}
+export const TRAILER_MATS = Object.values(trailerFinish)
+function loadTrailerKit() {
+  trailerKit ??= new GLTFLoader().loadAsync(new URL("../models/trailers.glb", import.meta.url).href).then((gltf) => {
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return
+      KIT_GEO.add(o.geometry)
+      o.castShadow = o.receiveShadow = true
+      const n = o.material.name
+      if (trailerFinish[n]) o.material = trailerFinish[n]
+      else if (n === "tail") o.material = MAT.tail
+      else if (n === "amber") o.material = MAT.amber
+    })
+    return gltf.scene
+  })
+  return trailerKit
 }
 
 /** Trailer model. Origin: ground under the kingpin; the trailer extends toward -z. */
 export function createTrailerView(cargo) {
   const g = new THREE.Group(), spinners = []
-  const white = std("#ecebe6", 0.5)
-  const len = 16.1, zc = 0.9 - len / 2
-  if (cargo.trailer === "box" || cargo.trailer === "reefer") {
-    const side = trailerSide(cargo)
-    const mats = [side, side, white, std("#2a2b2d"), white, std("#d8d6cf", 0.6)]
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.9, len), mats)
-    body.position.set(0, 2.8, zc); body.castShadow = body.receiveShadow = true
+  const kind = { box: "Box", reefer: "Reefer", flatbed: "Flatbed" }[cargo.trailer] || "Tanker"
+  const load = cargo.load && "Load_" + cargo.load[0].toUpperCase() + cargo.load.slice(1)
+  const livery = trailerSide(cargo)
+  const ready = loadTrailerKit().then((kit) => {
+    if (g.userData.disposed) return
+    const body = kit.getObjectByName(kind).clone(true)
+    body.position.set(0, 0, 0)
+    body.traverse((o) => {
+      if (o.name.startsWith("Load_")) o.visible = o.name === load
+      if (o.name.startsWith("Spin")) spinners.push(o)
+      if (o.isMesh && o.material.name === "Livery") o.material = livery
+      // The milk and diesel tanks differ only by a touch of sheen: brushed steel for food grade.
+      if (o.isMesh && kind === "Tanker" && o.material === trailerFinish.chrome && cargo.name === "Milk") o.material = trailerFinish.metal
+    })
     g.add(body)
-    if (cargo.trailer === "reefer") box(g, 1.9, 1.6, 0.5, std("#9ca3a8", 0.5, 0.3), 0, 3.2, 1.15)
-  } else if (cargo.trailer === "flatbed") {
-    box(g, 2.6, 0.28, len, std("#3b3a37", 0.8), 0, 1.45, zc)
-    const load = cargo.load
-    for (let i = 0; i < 4; i++) {
-      const z = 0.2 - 2 - i * 3.9
-      if (load === "lumber") { box(g, 2.35, 1.1, 3.5, std("#c49a63", 0.9), 0, 2.15, z); box(g, 2.4, 1.12, 0.08, std("#d4b21f"), 0, 2.15, z) }
-      if (load === "steel") for (let k = -1; k <= 1; k++) box(g, 0.6, 0.7, 3.6, std("#7c8187", 0.45, 0.7), k * 0.75, 1.95, z)
-      if (load === "trees") for (let k = -1; k <= 1; k++) for (const lvl of [0, 1]) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.55, 3.6, 7).rotateX(-Math.PI / 2), std("#2e5b31", 0.9))
-        cone.position.set(k * 0.78 + lvl * 0.35, 2.1 + lvl * 0.75, z); cone.castShadow = true; g.add(cone)
-      }
-    }
-  } else {
-    box(g, 1.2, 0.3, len - 1, MAT.dark, 0, 1.3, zc)
-    const tank = new THREE.Mesh(new THREE.CapsuleGeometry(1.15, len - 3.2, 6, 24).rotateX(Math.PI / 2), std(cargo.name === "Milk" ? "#e9ecee" : "#c9ced3", 0.22, 0.9))
-    tank.position.set(0, 2.65, zc); tank.castShadow = true
-    g.add(tank)
-  }
-  box(g, 1.2, 0.25, len, MAT.dark, 0, 1.2, zc)
-  for (const s of [-1, 1]) {
-    box(g, 0.12, 1.1, 0.12, MAT.dark, s * 0.8, 0.7, -1.8)
-    box(g, 0.25, 0.14, 0.05, MAT.tail, s * 1.08, 1.35, 0.9 - len - 0.03)
-  }
-  box(g, 2.4, 0.14, 0.14, MAT.dark, 0, 0.72, 0.9 - len + 0.3)
-  for (const z of [-11.0, -12.3]) for (const x of [-1.27, -0.93, 0.93, 1.27]) wheel(g, x, z, spinners)
-  return { group: g, spinners }
+  })
+  return { group: g, spinners, livery, ready }
 }
 
-/** Free a trailer model's own geometries, materials and textures (shared wheel parts and light materials stay). */
-const SHARED_GEO = new Set([wheelGeo, rimGeo]), SHARED_MAT = new Set(Object.values(MAT))
+/** Free a trailer's own textures and materials; the model's geometry is shared by every trailer. */
+const SHARED_GEO = new Set([wheelGeo, rimGeo]), SHARED_MAT = new Set([...Object.values(MAT), ...TRAILER_MATS])
 export function disposeTrailerView(v) {
+  v.group.userData.disposed = true
   v.group.traverse((o) => {
     if (!o.isMesh) return
-    if (!SHARED_GEO.has(o.geometry)) o.geometry.dispose()
+    if (!SHARED_GEO.has(o.geometry) && !KIT_GEO.has(o.geometry)) o.geometry.dispose()
     for (const m of [].concat(o.material)) if (!SHARED_MAT.has(m)) { if (m.map) m.map.dispose(); m.dispose() }
   })
+  if (v.livery) { v.livery.map?.dispose(); v.livery.dispose() }
 }
 
 export function syncTruckView(view, t, trailerView) {

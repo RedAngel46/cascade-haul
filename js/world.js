@@ -5,6 +5,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
 import { createWater } from "./water.js"
 import { makeWaterNormals } from "./atmosphere.js"
 import { createForest } from "./forest.js"
+import { createGroundCover } from "./groundcover.js"
 import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT } from "./roads.js"
 import { surfaceMaterial, terrainMaterial } from "./surfaces.js"
 
@@ -365,7 +366,7 @@ export function signTexture(lines, { bg = "#1f6b3a", fg = "#fff", w = 512, h = 2
 
 // --- Building the scene ---------------------------------------------------------------
 
-export function buildWorld(scene) {
+export function buildWorld(scene, opts = {}) {
   const rnd = rng(77)
   const night = [] // [material, max emissive intensity]
   const obstacles = []
@@ -750,6 +751,55 @@ export function buildWorld(scene) {
   }
   const forest = createForest(scene, trees, HALF)
 
+  // Ground cover: grass tufts along the verges and in the open, ferns and salal under the trees,
+  // rocks on the slopes, stumps and fallen logs in the woods. Generated per cell as the camera nears.
+  const groundCover = createGroundCover(scene, (x0, z0, size) => {
+    const out = [], rr = rng(((Math.floor(x0) * 73856093) ^ (Math.floor(z0) * 19349663)) | 0)
+    const spot = (tries, fn) => { for (let n = 0; n < tries; n++) fn(x0 + rr() * size, z0 + rr() * size) }
+    const site = (x, z) => {
+      const h = terrainAt(x, z)
+      if (h < WATER + 0.5 || h > 170) return null
+      const road = nearestRoad(x, z, 40), d = road ? road.d : 99
+      if (d < ROAD_HALF + 2.2) return null
+      const town = Math.min(...TOWNS.map((t) => Math.hypot(x - t.x, z - t.z)))
+      if (town < HUB_R + 8) return null
+      if (blockedAt(x, z, 0.6)) return null
+      const slope = Math.hypot(terrainAt(x + 2, z) - terrainAt(x - 2, z), terrainAt(x, z + 2) - terrainAt(x, z - 2)) / 4
+      return { h, d, town, slope, wood: smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.36) * 5) }
+    }
+    // Tufts and ferns.
+    spot(320, (x, z) => {
+      const c = site(x, z)
+      if (!c || c.slope > 0.9) return
+      const verge = c.d < 26 ? 1 - smooth((c.d - 14) / 12) : 0, inTown = c.town < 170
+      const pick = rr()
+      if (c.wood > 0.45 && !inTown && pick < c.wood * 0.75) {
+        const k = rr() < 0.62 ? 0 : 1
+        out.push([x, c.h - 0.05, z, 1.0 + rr() * 0.9, rr() * 6.283, k])
+      } else if (pick < 0.3 + verge * 0.55 - (inTown ? 0.22 : 0)) {
+        out.push([x, c.h - 0.04, z, 1.1 + rr() * 0.9, rr() * 6.283, rr() < 0.55 ? 2 : 3])
+      }
+    })
+    // Rocks: more on steep ground and by the water, few on the verges.
+    spot(5, (x, z) => {
+      const c = site(x, z)
+      if (!c || c.town < 160) return
+      const p = 0.12 + smooth((c.slope - 0.25) * 3) * 0.7 + (c.h < WATER + 4 ? 0.3 : 0)
+      if (rr() > p) return
+      const big = rr(), k = big < 0.65 || c.d < 16 ? 4 : big < 0.92 || c.d < 26 ? 5 : 6
+      const sc = 0.7 + rr() * 0.7
+      out.push([x, c.h - 0.18 * sc * (k - 3), z, sc, rr() * 6.283, k])
+    })
+    // Stumps and fallen logs in the woods.
+    spot(2, (x, z) => {
+      const c = site(x, z)
+      if (!c || c.wood < 0.5 || c.d < 18 || c.town < 180 || c.slope > 0.45 || rr() > c.wood * 0.55) return
+      const k = rr() < 0.6 ? 7 : 8
+      out.push([x, c.h - (k === 8 ? 0.12 : 0.05), z, 0.8 + rr() * 0.4, rr() * 6.283, k])
+    })
+    return out
+  }, { density: opts.software ? 0.3 : 1 })
+
   // Shade the ground under the trees (needle litter and canopy shadow), so forests read
   // as forests even far beyond the real shadows.
   {
@@ -797,7 +847,7 @@ export function buildWorld(scene) {
   }
 
   return {
-    terrain, colors: col, beacons, blockedAt, water, forest, rails,
+    terrain, colors: col, beacons, blockedAt, water, forest, groundCover, rails,
     setNight(f) { for (const [m, max, min = 0] of night) m.emissiveIntensity = lerp(min, max, f) },
   }
 }

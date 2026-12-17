@@ -111,7 +111,7 @@ const stars = (() => {
 })()
 
 setSurfaceQuality(SOFTWARE)
-const world = buildWorld(scene)
+const world = buildWorld(scene, { software: SOFTWARE })
 if (SOFTWARE) { world.water.reflectEvery = 8; sun.shadow.mapSize.set(2048, 2048) }
 const traffic = createTraffic(scene)
 const audio = createAudio()
@@ -619,6 +619,7 @@ function frame(now) {
   filmPass.uniforms.time.value = time
   clouds.uniforms.time.value = time
   world.forest.update(camera.position, time)
+  world.groundCover.update(camera.position, time)
   world.water.uniforms.time.value = time
   composer.render()
 }
@@ -630,10 +631,11 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 })
-Promise.allSettled([view.ready, world.forest.ready]).then(() => { $("loading").hidden = true })
+Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).then(() => { $("loading").hidden = true })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
+  setTrailer, CARGO,
   drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) },
   /** Hold the chase camera at an angle (for screenshots and tests). */
   orbit(yaw, pitch = 0, z = 1) { orbitYaw = yaw; orbitPitch = pitch; zoom = z; lastDrag = performance.now() + 1e9 } }
