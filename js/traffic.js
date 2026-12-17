@@ -1,6 +1,6 @@
 // Traffic: cars drive their lane between towns and go round each town square counter-clockwise.
 import * as THREE from "three"
-import { EDGES, TOWNS, HUB_R, edgePoint, rng, lerp, clamp } from "./world.js"
+import { EDGES, TOWNS, HUB_R, edgePoint, rng, lerp, clamp, smooth } from "./world.js"
 import { LIGHT_MATS } from "./truck.js"
 
 const LANE = 1.9
@@ -42,7 +42,8 @@ export function createTraffic(scene, count = 18) {
     const next = options.length ? options[Math.floor(r() * options.length)] : t.roads[0]
     const dir = next.atStart ? 1 : -1, s = next.atStart ? HUB_R - 2 : EDGES[next.e].len - HUB_R + 2
     const p = edgePoint(next.e, s)
-    const ex = p.x - p.tz * dir * LANE, ez = p.z + p.tx * dir * LANE
+    const hd = Math.min(s, EDGES[next.e].len - s), lane = LANE + 0.5 * (1 - smooth((hd - 31) / 33))
+    const ex = p.x - p.tz * dir * lane, ez = p.z + p.tx * dir * lane
     const a0 = Math.atan2(c.z - t.z, c.x - t.x), a1 = Math.atan2(ez - t.z, ex - t.x)
     let span = a0 - a1
     while (span <= 0.3) span += Math.PI * 2
@@ -58,7 +59,9 @@ export function createTraffic(scene, count = 18) {
   function place(c) {
     if (c.hub) return
     const p = edgePoint(c.e, c.s)
-    c.x = p.x - p.tz * c.dir * LANE; c.z = p.z + p.tx * c.dir * LANE; c.y = p.y + 0.3
+    // Lanes part a little around the painted island before each roundabout.
+    const hd = Math.min(c.s, EDGES[c.e].len - c.s), lane = LANE + 0.5 * (1 - smooth((hd - 31) / 33))
+    c.x = p.x - p.tz * c.dir * lane; c.z = p.z + p.tx * c.dir * lane; c.y = p.y + 0.3
     c.heading = Math.atan2(p.tx * c.dir, p.tz * c.dir)
   }
   cars.forEach(place)

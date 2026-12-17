@@ -5,9 +5,11 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
 import { createWater } from "./water.js"
 import { makeWaterNormals } from "./atmosphere.js"
 import { createForest } from "./forest.js"
+import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT } from "./roads.js"
+import { surfaceMaterial, terrainMaterial } from "./surfaces.js"
 
 export const SIZE = 3600, SEG = 360, HALF = SIZE / 2, STEP = SIZE / SEG
-export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 10
+export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 12.9
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 export const lerp = (a, b, t) => a + (b - a) * t
@@ -295,14 +297,6 @@ export function canvasTex(w, h, draw, srgb = true) {
   tex.anisotropy = 8
   return tex
 }
-function speckle(g, w, h, base, spread, n, rnd) {
-  g.fillStyle = base; g.fillRect(0, 0, w, h)
-  for (let i = 0; i < n; i++) {
-    const v = Math.floor((rnd() - 0.5) * spread)
-    g.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${Math.abs(v) / 255})`
-    g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2)
-  }
-}
 function hex(c) {
   const n = c.replace("#", "")
   return [parseInt(n.slice(0, 2), 16), parseInt(n.slice(2, 4), 16), parseInt(n.slice(4, 6), 16)]
@@ -311,23 +305,6 @@ function shade(c, k) {
   const [r, g, b] = hex(c)
   const f = (v) => Math.max(0, Math.min(255, Math.round(v * k)))
   return `rgb(${f(r)},${f(g)},${f(b)})`
-}
-/** Asphalt that tiles: stones, tar seams, a worn painted dash down the middle. */
-function asphalt(g, w, h, rnd, dash) {
-  g.fillStyle = "#3c3e41"; g.fillRect(0, 0, w, h)
-  for (let i = 0; i < 18; i++) {
-    g.fillStyle = `rgba(0,0,0,${0.04 + rnd() * 0.08})`
-    g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 18 + rnd() * 40, 10 + rnd() * 22, rnd() * 3, 0, 6.3); g.fill()
-  }
-  for (let i = 0; i < 9000; i++) {
-    const k = 70 + rnd() * 50
-    g.fillStyle = `rgba(${k},${k},${k - 4},${0.25 + rnd() * 0.4})`
-    g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 1.6, 1 + rnd() * 1.6)
-  }
-  if (!dash) return
-  g.fillStyle = "#f4f1e8"; g.fillRect(w * 0.04, 0, w * 0.012, h); g.fillRect(w * 0.948, 0, w * 0.012, h)
-  g.fillStyle = "#e2b423"
-  for (let y = 10; y < h; y += 64) g.fillRect(w * 0.47, y, w * 0.055, 26)
 }
 /** One repeating bay of a wall: siding or brick, with a framed window. */
 function facade(g, w, h, base, brick, rnd) {
@@ -405,7 +382,7 @@ export function buildWorld(scene) {
   }
 
   // Terrain mesh with vertex colours.
-  const pos = new Float32Array(N * N * 3), col = new Float32Array(N * N * 3)
+  const pos = new Float32Array(N * N * 3), col = new Float32Array(N * N * 3), splat = new Float32Array(N * N * 4)
   const grass = new THREE.Color("#5d7c3c"), grass2 = new THREE.Color("#7b8f45"), forestFloor = new THREE.Color("#3f5a2c")
   const rock = new THREE.Color("#7a7469"), snow = new THREE.Color("#eef2f5"), sand = new THREE.Color("#b8a77e"), c = new THREE.Color()
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -414,11 +391,13 @@ export function buildWorld(scene) {
     const hx = heights[j * N + Math.min(SEG, i + 1)] - heights[j * N + Math.max(0, i - 1)]
     const hz = heights[Math.min(SEG, j + 1) * N + i] - heights[Math.max(0, j - 1) * N + i]
     const slope = Math.hypot(hx, hz) / (2 * STEP)
-    c.copy(grass).lerp(grass2, fbm(x * 0.01, z * 0.01)).lerp(forestFloor, smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.45) * 5) * 0.7)
-    if (h < WATER + 1.8) c.lerp(sand, smooth((WATER + 1.8 - h) / 1.5))
-    c.lerp(rock, smooth((slope - 0.45) * 4))
-    c.lerp(snow, smooth((h - 150 - fbm(x * 0.02, z * 0.02) * 40) / 25))
+    const wF = smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.45) * 5) * 0.7, wS = h < WATER + 1.8 ? smooth((WATER + 1.8 - h) / 1.5) : 0
+    const wR = smooth((slope - 0.45) * 4), wN = smooth((h - 150 - fbm(x * 0.02, z * 0.02) * 40) / 25)
+    c.copy(grass).lerp(grass2, fbm(x * 0.01, z * 0.01)).lerp(forestFloor, wF)
+    c.lerp(sand, wS).lerp(rock, wR).lerp(snow, wN)
     col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b
+    // Which scanned ground shows here (terrainMaterial): forest floor, rock, sand, snow.
+    splat[k * 4] = wF; splat[k * 4 + 1] = wR; splat[k * 4 + 2] = wS; splat[k * 4 + 3] = wN
   }
   const idx = new Uint32Array(SEG * SEG * 6)
   let n = 0
@@ -430,14 +409,13 @@ export function buildWorld(scene) {
   const tg = new THREE.BufferGeometry()
   tg.setAttribute("position", new THREE.BufferAttribute(pos, 3))
   tg.setAttribute("color", new THREE.BufferAttribute(col, 3))
+  tg.setAttribute("splat", new THREE.BufferAttribute(splat, 4))
   tg.setIndex(new THREE.BufferAttribute(idx, 1))
   const uv = new Float32Array(N * N * 2)
   for (let k = 0; k < N * N; k++) { uv[k * 2] = pos[k * 3] / 24; uv[k * 2 + 1] = pos[k * 3 + 2] / 24 }
   tg.setAttribute("uv", new THREE.BufferAttribute(uv, 2))
   tg.computeVertexNormals()
-  const grain = canvasTex(256, 256, (g, w, h) => speckle(g, w, h, "#c8c2b0", 90, 8000, rng(3)))
-  grain.wrapS = grain.wrapT = THREE.RepeatWrapping
-  const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }))
+  const terrain = new THREE.Mesh(tg, terrainMaterial())
   terrain.receiveShadow = true
   scene.add(terrain)
 
@@ -451,61 +429,28 @@ export function buildWorld(scene) {
   const water = createWater({ size: SIZE, level: WATER, depth: depthTex, grid: { half: HALF, step: STEP, n: N }, maxDepth: MAX_DEPTH, normals: makeWaterNormals() })
   scene.add(water.mesh)
 
-  // Roads.
-  const roadTex = canvasTex(512, 512, (g, w, h) => asphalt(g, w, h, rng(5), true))
-  roadTex.wrapT = THREE.RepeatWrapping
-  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-  const shoulderMat = new THREE.MeshStandardMaterial({ color: "#8a8170", roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
-  const ribbon = (E, s0, s1, half, lift, uvLen) => {
-    const P = [], U = [], I = []
-    let k = 0
-    for (let i = 0; i < E.pts.length; i++) {
-      if (E.cum[i] < s0 || E.cum[i] > s1) continue
-      const p = E.pts[i], q = E.pts[Math.min(i + 1, E.pts.length - 1)], o = E.pts[Math.max(i - 1, 0)]
-      const tx = q.x - o.x, tz = q.z - o.z, tl = Math.hypot(tx, tz), nx = tz / tl, nz = -tx / tl
-      P.push(p.x + nx * half, p.y + lift, p.z + nz * half, p.x - nx * half, p.y + lift, p.z - nz * half)
-      U.push(0, E.cum[i] / uvLen, 1, E.cum[i] / uvLen)
-      if (k > 0) { const a = (k - 1) * 2; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
-      k++
-    }
-    const g = new THREE.BufferGeometry()
-    g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3))
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2))
-    g.setIndex(I)
-    g.computeVertexNormals()
-    return g
-  }
+  // Roads: scanned asphalt with painted lines, gravel shoulders on a low embankment, and
+  // guardrails wherever the ground falls away or water is close (roads.js).
+  const roadMat = roadMaterial(), shoulderMat = shoulderMaterial()
   for (const E of EDGES) {
-    const road = new THREE.Mesh(ribbon(E, HUB_R - 6, E.len - HUB_R + 6, ROAD_HALF, 0.3, 16), roadMat)
-    const sh = new THREE.Mesh(ribbon(E, HUB_R - 6, E.len - HUB_R + 6, ROAD_HALF + 1.6, 0.24, 16), shoulderMat)
+    const road = new THREE.Mesh(roadRibbon(E, HUB_R - 16, E.len - HUB_R + 16, ROAD_HALF, 0.3, HUB_R), roadMat)
+    const sh = new THREE.Mesh(shoulderRibbon(E, HUB_R - 16, E.len - HUB_R + 16, ROAD_HALF + 1.6, 0.24), shoulderMat)
     road.receiveShadow = sh.receiveShadow = true
-    // Flip winding check: normals must point up.
-    for (const m of [road, sh]) { if (m.geometry.attributes.normal.getY(0) < 0) { m.geometry.index.array.reverse(); m.geometry.computeVertexNormals() } }
     scene.add(road, sh)
   }
+  const rails = guardrails(EDGES, terrainAt, WATER, HUB_R)
+  scene.add(rails)
 
   // Shared props.
-  const plazaTex = canvasTex(512, 512, (g, w, h) => asphalt(g, w, h, rng(9), false))
-  plazaTex.wrapS = plazaTex.wrapT = THREE.RepeatWrapping; plazaTex.repeat.set(8, 8)
-  const plazaMat = new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
-  const yardTex = canvasTex(512, 512, (g, w, h) => {
-    asphalt(g, w, h, rng(11), false)
+  // Yards are asphalt with painted stalls; fuel pads are concrete.
+  const yardMat = surfaceMaterial("asphalt", { tile: 5, color: "#8f8f8f", macro: 0.18, key: "yard", polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+  const padMat = surfaceMaterial("concrete", { tile: 3, color: "#bdb9b0", macro: 0.12, key: "pad", polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+  const stallTex = canvasTex(512, 512, (g, w, h) => {
+    g.clearRect(0, 0, w, h)
     g.strokeStyle = "#efe6b0"; g.lineWidth = 6
     for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(0, (h / 8) * i); g.lineTo(w * 0.16, (h / 8) * i); g.stroke() }
   })
-  const yardMat = new THREE.MeshStandardMaterial({ map: yardTex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
-  const curbMat = new THREE.MeshStandardMaterial({ color: "#9b9890", roughness: 0.9 })
-  const lawnMap = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = "#3f6a32"; g.fillRect(0, 0, w, h)
-    const r = rng(13)
-    for (let i = 0; i < 4000; i++) {
-      g.strokeStyle = r() > 0.5 ? "#6d9a45" : "#2c4a22"
-      g.beginPath(); const x = r() * w, y = r() * h
-      g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 3, y - 4 - r() * 6); g.stroke()
-    }
-  })
-  lawnMap.wrapS = lawnMap.wrapT = THREE.RepeatWrapping; lawnMap.repeat.set(6, 6)
-  const lawnMat = new THREE.MeshStandardMaterial({ map: lawnMap, roughness: 1 })
+  const stallMat = new THREE.MeshStandardMaterial({ map: stallTex, transparent: true, depthWrite: false, roughness: 0.65, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
   const metalMat = new THREE.MeshStandardMaterial({ color: "#5d6266", roughness: 0.5, metalness: 0.6 })
   const darkMat = new THREE.MeshStandardMaterial({ color: "#2b2d30", roughness: 0.7 })
   const bulbMat = new THREE.MeshStandardMaterial({ color: "#fff3cf", emissive: "#ffd98a", emissiveIntensity: 0 })
@@ -590,20 +535,20 @@ export function buildWorld(scene) {
 
   const lampPos = []
   TOWNS.forEach((t, ti) => {
-    // Town square with a roundabout island and the town tree.
-    const plaza = new THREE.Mesh(new THREE.CircleGeometry(HUB_R, 64).rotateX(-Math.PI / 2), plazaMat)
-    plaza.position.set(t.x, t.y + 0.32, t.z)
-    plaza.receiveShadow = true
-    const curb = new THREE.Mesh(new THREE.CylinderGeometry(ISLAND_R, ISLAND_R + 0.3, 0.5, 40), curbMat)
-    curb.position.set(t.x, t.y + 0.5, t.z)
-    const lawn = new THREE.Mesh(new THREE.CircleGeometry(ISLAND_R - 0.4, 40).rotateX(-Math.PI / 2), lawnMat)
-    lawn.position.set(t.x, t.y + 0.76, t.z)
-    lawn.receiveShadow = curb.receiveShadow = true
-    scene.add(plaza, curb, lawn)
+    // The roundabout (roads.js), with openings for each road, the depot yard and the fuel pad.
+    const mouths = t.roads.map((rd) => {
+      const E = EDGES[rd.e], p = edgePoint(rd.e, rd.atStart ? 36 : E.len - 36), out = rd.atStart ? 1 : -1
+      return { x: p.x, z: p.z, tx: p.tx * out, tz: p.tz * out, half: ROAD_HALF, road: true }
+    })
+    for (const [R, half] of [[t.yard, 12], [t.fuel, 10]]) mouths.push({ x: R.cx, z: R.cz, tx: R.ux, tz: R.uz, half, road: false })
+    const ra = roundabout(t, mouths, HUB_R, signTexture)
+    scene.add(ra.group)
+    for (const o of ra.solids) addObstacle(o)
+    night.push(...ra.glow)
     addObstacle({ x: t.x, z: t.z, r: ISLAND_R })
     for (const [geo, mat] of [[TREE.trunk, barkMat], [TREE.crown, townTreeMat]]) {
       const big = new THREE.Mesh(geo, mat)
-      big.scale.setScalar(2.2); big.position.set(t.x, t.y + 0.7, t.z); big.castShadow = true
+      big.scale.setScalar(2.2); big.position.set(t.x, t.y + 1.45, t.z); big.castShadow = true
       scene.add(big)
     }
     // String lights on the town tree.
@@ -616,7 +561,7 @@ export function buildWorld(scene) {
       const mtx = new THREE.Matrix4()
       for (let k = 0; k < 26; k++) {
         const hh = 2 + ((k * 5 + pi) / 130) * 12, rr = (1 - (hh - 1) / 15) * 4.6 + 0.2, a = k * 2.4 + pi * 1.3
-        mtx.makeTranslation(t.x + Math.cos(a) * rr, t.y + 0.7 + hh, t.z + Math.sin(a) * rr)
+        mtx.makeTranslation(t.x + Math.cos(a) * rr, t.y + 1.45 + hh, t.z + Math.sin(a) * rr)
         im.setMatrixAt(k, mtx)
       }
       scene.add(im)
@@ -626,7 +571,9 @@ export function buildWorld(scene) {
     const Y = t.yard
     const yard = new THREE.Mesh(new THREE.PlaneGeometry(Y.hu * 2, Y.hv * 2).rotateX(-Math.PI / 2), yardMat)
     yard.position.set(Y.cx, t.y + 0.3, Y.cz); yard.rotation.y = -Y.angle; yard.receiveShadow = true
-    scene.add(yard)
+    const stalls = new THREE.Mesh(yard.geometry, stallMat)
+    stalls.position.copy(yard.position); stalls.position.y += 0.01; stalls.rotation.y = -Y.angle; stalls.receiveShadow = true
+    scene.add(yard, stalls)
     const B = t.bay
     // Lit paint (not self-lit), with a faint glow at night so the bay stays findable.
     const bayTex = canvasTex(64, 128, (g, w, h) => { g.strokeStyle = "#ffd23d"; g.lineWidth = 5; g.strokeRect(3, 3, w - 6, h - 6) })
@@ -661,7 +608,7 @@ export function buildWorld(scene) {
 
     // Fuel station.
     const F = t.fuel
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(F.hu * 2, F.hv * 2).rotateX(-Math.PI / 2), plazaMat)
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(F.hu * 2, F.hv * 2).rotateX(-Math.PI / 2), padMat)
     pad.position.set(F.cx, t.y + 0.3, F.cz); pad.rotation.y = -F.angle; pad.receiveShadow = true
     scene.add(pad)
     const canopy = new THREE.Group()
@@ -819,8 +766,10 @@ export function buildWorld(scene) {
       const f = smooth(occ[k] / 1.6)
       cc.setRGB(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]).lerp(litter, f * 0.35).multiplyScalar(1 - f * 0.4)
       col[k * 3] = cc.r; col[k * 3 + 1] = cc.g; col[k * 3 + 2] = cc.b
+      splat[k * 4] = Math.max(splat[k * 4], f)
     }
     terrain.geometry.attributes.color.needsUpdate = true
+    terrain.geometry.attributes.splat.needsUpdate = true
   }
 
   // Depot beacons (blue = pick up a job here, green = deliver here).
@@ -848,7 +797,7 @@ export function buildWorld(scene) {
   }
 
   return {
-    terrain, colors: col, beacons, blockedAt, water, forest,
+    terrain, colors: col, beacons, blockedAt, water, forest, rails,
     setNight(f) { for (const [m, max, min = 0] of night) m.emissiveIntensity = lerp(min, max, f) },
   }
 }

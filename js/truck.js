@@ -250,11 +250,27 @@ export function createTruckView(color = "#8e1b1b") {
 
   // The player's lamps are their own materials, so brake lights don't light up the traffic.
   const headMat = MAT.head.clone(), tailMat = MAT.tail.clone()
+  // Real finishes instead of the model's flat ones: deep metallic paint under a clear coat
+  // (no painted-on panel lines, which made the cab look like planks), mirror chrome,
+  // polished aluminium wheels, tinted glass and matte tyres.
+  const finish = {
+    paint: new THREE.MeshPhysicalMaterial({ name: "paint", color: "#6a080e", metalness: 0.22, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04 }),
+    chrome: new THREE.MeshPhysicalMaterial({ name: "chrome", color: "#eef1f4", metalness: 1, roughness: 0.07 }),
+    rim: new THREE.MeshPhysicalMaterial({ name: "rim", color: "#dfe3e6", metalness: 1, roughness: 0.17, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
+    glass: new THREE.MeshPhysicalMaterial({ name: "glass", color: "#0d171c", metalness: 0, roughness: 0.03, transparent: true, opacity: 0.58, side: THREE.DoubleSide }),
+    dark: new THREE.MeshPhysicalMaterial({ name: "dark", color: "#141619", metalness: 0.25, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 }),
+  }
+  const shiny = Object.values(finish)
   const ready = new GLTFLoader().loadAsync(new URL("../models/tractor.glb", import.meta.url).href).then((gltf) => {
     gltf.scene.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true
         o.receiveShadow = true
+        // Material names from the Blender file, old (paint, rim, dark) or role-named (Paint, Aluminium, Plastic).
+        const role = { aluminium: "rim", plastic: "dark" }[o.material.name.toLowerCase()] || o.material.name.toLowerCase()
+        const own = finish[role]
+        if (own) o.material = own
+        else if (role === "rubber") Object.assign(o.material, { roughness: 0.93, metalness: 0 })
         if (o.name.startsWith("Head")) o.material = headMat
         if (o.name.startsWith("Tail")) o.material = tailMat
       }
@@ -277,7 +293,14 @@ export function createTruckView(color = "#8e1b1b") {
   fill.target.position.set(0, -0.4, 16)
   g.add(fill, fill.target)
 
-  return { group: g, spinners, steer, inside, wheelSpin, beams, fill, headMat, tailMat, ready }
+  /** The truck's finishes reflect the current sky a little more strongly than the landscape does. */
+  const setEnv = (env) => {
+    for (const m of shiny) {
+      m.envMap = env; m.envMapIntensity = 1.0
+      if (!m.userData.env) { m.needsUpdate = true; m.userData.env = true }
+    }
+  }
+  return { group: g, spinners, steer, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv }
 }
 
 function trailerSide(cargo) {

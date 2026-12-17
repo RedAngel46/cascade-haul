@@ -6,6 +6,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js"
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
+import { setSurfaceQuality } from "./surfaces.js"
 import { TOWNS, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS } from "./truck.js"
 import { createTraffic } from "./traffic.js"
@@ -109,6 +110,7 @@ const stars = (() => {
   return m
 })()
 
+setSurfaceQuality(SOFTWARE)
 const world = buildWorld(scene)
 if (SOFTWARE) { world.water.reflectEvery = 8; sun.shadow.mapSize.set(2048, 2048) }
 const traffic = createTraffic(scene)
@@ -502,6 +504,7 @@ function updateSky(minutes, focus) {
     const old = envRT
     envRT = pmrem.fromScene(envScene, 0, 0.1, 100)
     scene.environment = envRT.texture
+    view.setEnv(envRT.texture)
     if (old) old.dispose()
     // The fog takes the sky's own colours just above the horizon.
     const [toward, away] = horizon.sample(sunDir)
@@ -627,4 +630,6 @@ Promise.allSettled([view.ready, world.forest.ready]).then(() => { $("loading").h
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
-  drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) } }
+  drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) },
+  /** Hold the chase camera at an angle (for screenshots and tests). */
+  orbit(yaw, pitch = 0, z = 1) { orbitYaw = yaw; orbitPitch = pitch; zoom = z; lastDrag = performance.now() + 1e9 } }
