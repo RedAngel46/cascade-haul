@@ -3,7 +3,7 @@
 // proper roundabout in every town (truck apron, curbs, splitter islands, yield lines, signs).
 // Everything here is built from data world.js passes in, so this file has no world state.
 import * as THREE from "three"
-import { surfaceMaterial, tex } from "./surfaces.js"
+import { surfaceMaterial, tex, addGrime } from "./surfaces.js"
 
 export const LANE_W = 3.75          // one traffic lane
 export const RING_IN = 17.6, RING_OUT = 30, APRON_IN = 13.2, WALK = 33
@@ -54,6 +54,21 @@ export function roadMaterial() {
         float tracks = exp( -pow( ax - ( lc - 0.95 ), 2.0 ) / 0.1 ) + exp( -pow( ax - ( lc + 0.95 ), 2.0 ) / 0.1 );
         tracks *= 0.7 + 0.3 * surfNoise( vec2( rs * 0.08, rx ) );
         diffuseColor.rgb *= 1.0 - 0.11 * tracks;
+        // Wear: an oil-stained stripe down the middle of each lane, darker patched rectangles,
+        // tar-sealed cracks, and dust blown onto the edges.
+        float oil = exp( -pow( ax - lc, 2.0 ) / 0.12 ) * ( 0.55 + 0.45 * surfNoise( vec2( rs * 0.05, rx * 0.3 ) ) );
+        float cell = floor( rs / 23.0 ), side = sign( rx + 1e-4 );
+        float pr = fract( sin( cell * 12.9898 + side * 78.233 ) * 43758.5453 );
+        float pu = fract( rs / 23.0 ), plen = 0.25 + 0.4 * fract( pr * 7.31 );
+        float patchA = step( 0.72, pr ) * step( 0.06, ax ) * step( ax, ${LANE_W.toFixed(2)} - 0.1 )
+          * smoothstep( 0.1, 0.1 + fs / 23.0, pu ) * ( 1.0 - smoothstep( 0.1 + plen, 0.1 + plen + fs / 23.0, pu ) );
+        float sn = surfNoise( vec2( rs * 0.11, rx * 0.55 ) ) + 0.5 * surfNoise( vec2( rs * 0.31, rx * 1.4 ) );
+        float tw = fwidth( sn );
+        float tar = ( 1.0 - smoothstep( 0.0, 0.022 + tw, abs( sn - 0.75 ) ) ) * ( 1.0 - near * 0.6 )
+          * smoothstep( 0.55, 0.7, surfNoise( vec2( rs * 0.021, 3.7 ) ) ) * ( 1.0 - smoothstep( 0.02, 0.08, tw ) );
+        float dust = smoothstep( edgeAt - 0.6, edgeAt + 0.9, ax );
+        diffuseColor.rgb *= ( 1.0 - 0.12 * oil ) * ( 1.0 - 0.22 * patchA ) * ( 1.0 - 0.45 * tar );
+        diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.12, 1.06, 0.95 ), dust * 0.6 );
         // Shoulder: a lighter, older patch outside the edge line, with a rumble strip.
         float shoulder = smoothstep( edgeAt + 0.15, edgeAt + 0.3, ax );
         diffuseColor.rgb *= 1.0 + 0.07 * shoulder;
@@ -61,7 +76,7 @@ export function roadMaterial() {
         diffuseColor.rgb *= 1.0 - 0.28 * rumble;
         diffuseColor.rgb *= mix( 1.0, 0.82, smoothstep( 5.55, 6.0, ax ) );
         diffuseColor.rgb = mix( diffuseColor.rgb, wht > yel ? paintWhite : paintYellow, paint );`,
-      afterRoughness: "roughnessFactor = mix( roughnessFactor, 0.6, paint ) * ( 1.0 - 0.16 * tracks );",
+      afterRoughness: "roughnessFactor = mix( roughnessFactor, 0.6, paint ) * ( 1.0 - 0.16 * tracks ) * ( 1.0 - 0.08 * tar - 0.08 * oil - 0.06 * patchA );",
       afterNormal: "normal = normalize( mix( normal, nonPerturbedNormal, paint * 0.75 + rumble * 0.2 ) );",
     },
   })
@@ -204,6 +219,7 @@ export function guardrails(EDGES, groundAt, water, hubR, offset = 7.5, lift = 0.
   const group = new THREE.Group()
   if (!runs.length) return group
   const steel = new THREE.MeshStandardMaterial({ color: "#b9bfc4", metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide })
+  addGrime(steel, { amount: 0.7, tint: "#5a4c3a", rust: 0.22 })
   const beamGeo = new THREE.BufferGeometry()
   beamGeo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3))
   beamGeo.setIndex(I)
@@ -211,6 +227,7 @@ export function guardrails(EDGES, groundAt, water, hubR, offset = 7.5, lift = 0.
   const beam = new THREE.Mesh(beamGeo, steel)
   beam.castShadow = beam.receiveShadow = true
   const postMat = new THREE.MeshStandardMaterial({ color: "#8d9398", metalness: 0.7, roughness: 0.55 })
+  addGrime(postMat, { amount: 0.9, tint: "#4a3e2e", rust: 0.3 })
   const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1.4, 0.15).translate(0, lift + 0.1, 0), postMat, posts.length)
   const m = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3()
   posts.forEach(([x, y, z, h], i) => { qq.setFromAxisAngle(up, h); pm.setMatrixAt(i, m.compose(v.set(x, y, z), qq, one)) })

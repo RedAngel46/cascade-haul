@@ -134,3 +134,49 @@ export function terrainMaterial() {
   m.customProgramCacheKey = () => "terrain"
   return m
 }
+
+/**
+ * Weathering on top of any standard material: rain streaks running down, blotchy dirt, and
+ * (with groundV) a band of road spray and splash just above the ground, measured in the map's
+ * v coordinate. Inspired by the patina passes in norio/tokyo-platform; written fresh here.
+ * @param {THREE.MeshStandardMaterial} m
+ * @param {{ amount?: number, tint?: string, groundV?: number, bandV?: number, rust?: number }} [o]
+ */
+export function addGrime(m, { amount = 1, tint = "#4a3f30", groundV = -1, bandV = 0.45, rust = 0 } = {}) {
+  const prev = m.onBeforeCompile
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r)
+    sh.uniforms.uGrime = { value: amount }
+    sh.uniforms.uGrimeTint = { value: new THREE.Color(tint) }
+    sh.uniforms.uRust = { value: rust }
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vGrimeW;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGrimeW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;")
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vGrimeW;
+        uniform float uGrime, uRust;
+        uniform vec3 uGrimeTint;
+        float gHash( vec2 p ) { p = fract( p * vec2( 233.34, 851.73 ) ); p += dot( p, p + 23.45 ); return fract( p.x * p.y ); }
+        float gNoise( vec2 p ) { vec2 i = floor( p ), f = fract( p ), u = f * f * ( 3.0 - 2.0 * f );
+          return mix( mix( gHash( i ), gHash( i + vec2( 1, 0 ) ), u.x ), mix( gHash( i + vec2( 0, 1 ) ), gHash( i + vec2( 1, 1 ) ), u.x ), u.y ); }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        float gAlong = vGrimeW.x * 0.83 + vGrimeW.z * 0.61;
+        float gStreak = smoothstep( 0.55, 0.95, gNoise( vec2( gAlong * 3.0, vGrimeW.y * 0.35 ) ) ) * ( 0.6 + 0.4 * gNoise( vec2( gAlong * 11.0, vGrimeW.y * 2.0 ) ) );
+        float gBlot = smoothstep( 0.45, 0.85, gNoise( vGrimeW.xz * 0.37 + vGrimeW.y * 0.6 ) * 0.6 + gNoise( vec2( gAlong, vGrimeW.y ) * 1.7 ) * 0.4 );
+        float gBand = 0.0;
+        #ifdef USE_MAP
+          gBand = ${"${GV}"} >= 0.0 ? 1.0 - smoothstep( ${"${GV}"}, ${"${GV}"} + ${"${BV}"}, vMapUv.y ) : 0.0;
+          gBand *= step( ${"${GV}"} - 0.02, vMapUv.y ) * ( 0.75 + 0.25 * gNoise( vec2( gAlong * 4.0, vMapUv.y * 9.0 ) ) );
+        #endif
+        float gDirt = clamp( ( gStreak * 0.45 + gBlot * 0.3 + gBand * 0.85 ) * uGrime, 0.0, 0.9 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * uGrimeTint * 1.6, gDirt );
+        float gRust = uRust * smoothstep( 0.62, 0.8, gNoise( vec2( gAlong, vGrimeW.y ) * 6.0 ) * 0.7 + gBand * 0.5 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.32, 0.17, 0.08 ), gRust );`.replace(/\$\{GV\}/g, groundV.toFixed(3)).replace(/\$\{BV\}/g, bandV.toFixed(3)))
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = min( 1.0, roughnessFactor + gDirt * 0.35 + gRust * 0.4 );")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - gDirt * 0.5 - gRust * 0.8;")
+  }
+  const key = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : () => ""
+  m.customProgramCacheKey = () => key() + `|grime${groundV}|${bandV}|${rust > 0}`
+  return m
+}

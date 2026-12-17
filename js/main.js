@@ -81,6 +81,13 @@ const clouds = createClouds()
 scene.add(clouds.dome)
 const envScene = new THREE.Scene(), envSky = new THREE.Mesh(sky.geometry, sky.material)
 envSky.scale.setScalar(50); envScene.add(envSky)
+// The reflection sky also gets the cloud deck and a dark valley floor below the horizon, so chrome
+// and paint mirror real clouds and a ground line instead of a plain gradient all round.
+const envClouds = new THREE.Mesh(new THREE.SphereGeometry(20, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), clouds.dome.material)
+const envGround = new THREE.Mesh(new THREE.SphereGeometry(20, 32, 12, 0, Math.PI * 2, Math.PI / 2 + 0.01, Math.PI / 2 - 0.01),
+  new THREE.MeshBasicMaterial({ color: "#2f3a26", side: THREE.BackSide, fog: false }))
+envClouds.visible = envGround.visible = false
+envScene.add(envClouds, envGround)
 const pmrem = new THREE.PMREMGenerator(renderer)
 let envRT = null, envAt = -1e9
 const horizon = createHorizonSampler(renderer, envScene)
@@ -505,7 +512,11 @@ function updateSky(minutes, focus) {
   if (Math.abs(minutes - envAt) > 12) {
     envAt = minutes
     const old = envRT
+    // Valley floor: forest green-brown, lit by the sun or moon (it never outshines the sky).
+    envGround.material.color.setRGB(0.16, 0.19, 0.12).multiplyScalar(0.06 + 0.94 * Math.max(sunStrength, 0.02) * Math.max(lightDir.y, 0.15))
+    envClouds.visible = envGround.visible = true
     envRT = pmrem.fromScene(envScene, 0, 0.1, 100)
+    envClouds.visible = envGround.visible = false
     scene.environment = envRT.texture
     view.setEnv(envRT.texture)
     if (old) old.dispose()

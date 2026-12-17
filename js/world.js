@@ -7,7 +7,7 @@ import { makeWaterNormals } from "./atmosphere.js"
 import { createForest } from "./forest.js"
 import { createGroundCover } from "./groundcover.js"
 import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT } from "./roads.js"
-import { surfaceMaterial, terrainMaterial } from "./surfaces.js"
+import { surfaceMaterial, terrainMaterial, addGrime } from "./surfaces.js"
 
 export const SIZE = 3600, SEG = 360, HALF = SIZE / 2, STEP = SIZE / SEG
 export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 12.9
@@ -497,6 +497,8 @@ export function buildWorld(scene, opts = {}) {
     ["#c9b8a0", false], ["#8d4a3a", true], ["#d8d0c0", false], ["#a8846a", true],
     ["#7f8f78", false], ["#c4a57a", false], ["#b7a090", true],
   ].map(([b, brick], i) => wallTex(b, i + 20, brick))
+  // Walls stand 3 m into the ground (box uv: 3.4 m per v), so the ground meets them near v 0.88.
+  for (const w of walls) addGrime(w, { amount: 0.75, groundV: 0.88, bandV: 0.3 })
   const roofMats = ["#4a3b35", "#3e4650", "#5a3a2c", "#40453a"].map((c) => {
     const map = canvasTex(256, 256, (g, w, h) => shingles(g, w, h, c))
     map.wrapS = map.wrapT = THREE.RepeatWrapping
