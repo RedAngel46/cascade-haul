@@ -26,7 +26,7 @@ export function createAudio() {
     const n = 256, c = new Float32Array(n)
     for (let i = 0; i < n; i++) {
       const x = (i / (n - 1)) * 2 - 1
-      c[i] = Math.exp(-((x - 0.92) * 7) ** 2)
+      c[i] = Math.exp(-(((x - 0.92) * 7) ** 2))
     }
     return c
   }

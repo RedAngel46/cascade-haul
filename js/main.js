@@ -534,8 +534,10 @@ const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), UP = new THREE.Vector3
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
 function updateCamera(dt, time) {
   const t = truck, fx = Math.sin(t.heading), fz = Math.cos(t.heading)
-  view.inside.visible = state.mode !== "title" && state.cam === 1
-  for (const m of view.cabGlass) m.visible = !view.inside.visible
+  // The cab is furnished from every camera (you see it through the glass); only the cab camera drops the glass.
+  const cabView = state.mode !== "title" && state.cam === 1
+  view.inside.visible = true
+  for (const m of view.cabGlass) m.visible = !cabView
   camera.up.copy(UP)
   if (state.mode === "title") {
     const a = time * 0.06
@@ -561,8 +563,8 @@ function updateCamera(dt, time) {
     camera.lookAt(v1.x, v1.y + 1.2, v1.z)
   } else if (state.cam === 1) {
     view.group.updateMatrixWorld()
-    const eye = view.group.localToWorld(v1.set(0.55, 2.62, 3.6))
-    const look = view.group.localToWorld(v2.set(0.55 + Math.sin(orbitYaw) * Math.cos(orbitPitch), 2.56 + Math.sin(orbitPitch), 3.6 + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
+    const eye = view.group.localToWorld(v1.set(0.55, 2.48, 3.2))
+    const look = view.group.localToWorld(v2.set(0.55 + Math.sin(orbitYaw) * Math.cos(orbitPitch), 2.36 + Math.sin(orbitPitch), 3.2 + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
     camera.position.copy(eye)
     camera.up.set(0, 1, 0).applyQuaternion(view.group.quaternion)
     camera.lookAt(look)

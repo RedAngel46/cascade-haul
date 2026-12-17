@@ -39,7 +39,7 @@ export function attachTrailer(t, cargo) {
 export function hullPoints(t) {
   const pts = []
   const fx = Math.sin(t.heading), fz = Math.cos(t.heading)
-  for (const [f, s] of [[7.55, 1.25], [7.55, -1.25], [3.95, 1.3], [3.95, -1.3], [-1.3, 1.25], [-1.3, -1.25]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
+  for (const [f, s] of [[6.65, 1.2], [6.65, -1.2], [3.9, 1.25], [3.9, -1.25], [-1.2, 1.2], [-1.2, -1.2]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t), gx = Math.sin(tr.heading), gz = Math.cos(tr.heading)
     for (const [f, s] of [[0.9, 1.25], [0.9, -1.25], [-7, 1.3], [-7, -1.3], [-15.2, 1.3], [-15.2, -1.3]]) pts.push([h.x + gx * f + gz * s, h.z + gz * f - gx * s])
@@ -226,29 +226,12 @@ export function createTruckView(color = "#8e1b1b") {
   const spinners = [], steer = [], cabGlass = []
   void color
 
-  // Cab interior, only shown in the cab camera. Fitted to Neon's cab: side glass at x ±1.21,
-  // windshield from z 4.56 (bottom, y 2.1) leaning back to z 4.17 (top, y 3.02), doors from z 3.12.
+  // Cab interior: Neon's Interior and SteeringWheel parts, moved in here once the model loads.
+  // Only shown in the cab camera. The gauge cluster gets a lit dial face.
   const inside = new THREE.Group()
-  box(inside, 2.36, 0.5, 0.5, MAT.interior, 0, 1.86, 4.42)                      // dash, top just under the glass
-  for (const s of [-1, 1]) {
-    box(inside, 0.05, 0.62, 1.5, MAT.interior, s * 1.18, 1.72, 3.75)           // door panels below the windows
-    box(inside, 0.07, 0.96, 0.07, MAT.dark, s * 1.14, 2.56, 4.37).rotation.x = -0.4  // A-pillars along the glass
-  }
-  box(inside, 0.04, 0.96, 0.04, MAT.dark, 0, 2.56, 4.38).rotation.x = -0.4     // centre post of the split windshield
-  box(inside, 2.4, 0.05, 1.3, MAT.interior, 0, 3.07, 3.5)                       // headliner
-  box(inside, 2.4, 1.9, 0.05, MAT.interior, 0, 2.1, 2.9)                        // bulkhead to the sleeper
-  box(inside, 0.6, 0.15, 0.6, MAT.seat, 0.55, 1.68, 3.45)
-  const wheelGrp = new THREE.Group()
-  wheelGrp.add(new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.028, 8, 28), MAT.dark))
-  const spokeBar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.02), MAT.dark)
-  wheelGrp.add(spokeBar)
-  wheelGrp.position.set(0.55, 2.22, 4.02); wheelGrp.rotation.x = -0.45
-  const wheelSpin = new THREE.Group(); wheelGrp.add(wheelSpin); wheelSpin.add(spokeBar)
-  inside.add(wheelGrp)
-  // Gauge faces.
-  const gauge = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.22), new THREE.MeshBasicMaterial({ map: signTexture([{ text: "◐  ◑  ◒", size: 90 }], { bg: "#111", fg: "#ffcf6a", w: 256, h: 96 }) }))
-  gauge.position.set(0.55, 2.12, 4.17); gauge.rotation.set(-0.5, Math.PI, 0)
-  inside.add(gauge)
+  const gaugeMat = new THREE.MeshBasicMaterial({ map: signTexture([{ text: "◐  ◑  ◒", size: 90 }], { bg: "#111", fg: "#ffcf6a", w: 256, h: 96 }) })
+  gaugeMat.map.flipY = false
+  const wheelSpin = new THREE.Group()
   inside.visible = false
   g.add(inside)
 
@@ -284,18 +267,23 @@ export function createTruckView(color = "#8e1b1b") {
       if (o.name === "SteerL" || o.name === "SteerR") steer.push(o)
     })
     g.add(gltf.scene)
+    const interior = gltf.scene.getObjectByName("Interior"), wheel = gltf.scene.getObjectByName("SteeringWheel")
+    for (const part of [interior, wheel]) if (part) inside.add(part)
+    const gauges = gltf.scene.getObjectByName("Gauges") || inside.getObjectByName("Gauges")
+    if (gauges?.isMesh) gauges.material = gaugeMat
+    if (wheel) { wheel.rotation.x = -0.35; view.wheelSpin = wheel }
   })
 
   // Two dipped heads, plus a wide dim fill so the road in front of the bumper is visible.
-  const beams = [-1.02, 1.02].map((x) => {
+  const beams = [-0.95, 0.95].map((x) => {
     const beam = new THREE.SpotLight("#fff1d4", 0, 78, 0.46, 0.42, 1.15)
-    beam.position.set(x, 1.22, 6.95)                // just ahead of the model's HeadL/HeadR lamps
+    beam.position.set(x, 1.08, 6.5)                 // just ahead of the model's HeadL/HeadR lamps
     beam.target.position.set(x * 0.25, -2.5, 46)
     g.add(beam, beam.target)
     return beam
   })
   const fill = new THREE.SpotLight("#e7eef8", 0, 28, 1.15, 0.85, 1.5)
-  fill.position.set(0, 1.5, 7.0)
+  fill.position.set(0, 1.3, 6.65)
   fill.target.position.set(0, -0.4, 16)
   g.add(fill, fill.target)
 
@@ -306,7 +294,8 @@ export function createTruckView(color = "#8e1b1b") {
       if (!m.userData.env) { m.needsUpdate = true; m.userData.env = true }
     }
   }
-  return { group: g, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv }
+  const view = { group: g, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv }
+  return view
 }
 
 function trailerSide(cargo) {
