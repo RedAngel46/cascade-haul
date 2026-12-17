@@ -491,16 +491,16 @@ def build():
     ]
     loft("Cab", cab, M_PAINT, level=0, bevel_w=0.02)
 
-    # Hood rises into the windshield base. Steer axle stays at z=5.6, near the
-    # front of the fender. About 2.5 m from the cowl to the grille.
+    # Hood meets the windshield bottom (y=1.78, z=4.22) and stays under it.
+    # The old rear station at z=3.7, y=2.2 came through the glass and hid the dash.
     hood = [
-        (3.70, 1.14, 1.22, 2.20, 0.04, 0.0),
-        (4.15, 1.08, 1.12, 1.95, 0.04, 0.008),
-        (4.75, 1.00, 1.06, 1.84, 0.035, 0.01),
-        (5.30, 0.92, 1.00, 1.74, 0.032, 0.008),
-        (5.85, 0.84, 0.94, 1.64, 0.03, 0.006),
-        (6.25, 0.74, 0.86, 1.52, 0.028, 0.004),
-        (6.50, 0.64, 0.78, 1.40, 0.025, 0.0),
+        (4.04, 1.06, 1.22, 1.58, 0.022, 0.0),
+        (4.22, 1.02, 1.16, 1.70, 0.024, 0.0),
+        (4.75, 0.98, 1.06, 1.66, 0.026, 0.004),
+        (5.30, 0.90, 1.00, 1.58, 0.024, 0.002),
+        (5.85, 0.82, 0.92, 1.50, 0.022, 0.0),
+        (6.25, 0.72, 0.84, 1.42, 0.02, 0.0),
+        (6.50, 0.62, 0.76, 1.36, 0.02, 0.0),
     ]
     loft("Hood", hood, M_PAINT, level=0, bevel_w=0.018)
 
@@ -763,6 +763,13 @@ def validate():
     expect(names, "SpinAL", (-1.1, 0.52, 0.65))
     expect(names, "SpinBR", (1.1, 0.52, -0.65))
     expect(names, "Fifth", (0.0, 1.12, 0.35))
+    # Nothing of the hood may rise behind the windshield. Below the glass it may
+    # tuck back to the cowl, which is what keeps the side from showing a gap.
+    hood_ob = bpy.data.objects["Hood"]
+    for vert in hood_ob.data.vertices:
+        _hx, hy, hz = G(hood_ob.matrix_world @ vert.co)
+        if hy > 1.76 and hz < 4.20:
+            raise SystemExit("hood still enters the cab: y%.2f z%.2f" % (hy, hz))
     # Mirror glass normal in game space should point backward (-Z).
     glass = bpy.data.objects["MirrorGlassL"]
     glass.data.calc_loop_triangles()
@@ -862,8 +869,16 @@ def render_views():
         ("tractor-rear34", (-5.4, 2.6, -3.8), (0.0, 1.7, 2.2)),
         ("tractor-sideclose", (5.4, 1.15, 2.9), (1.2, 1.0, 2.9)),
         ("tractor-wheel", (2.55, 0.62, 0.95), (1.27, 0.52, 0.65)),
+        ("tractor-cab", (0.55, 2.48, 3.2), (0.55, 2.15, 8.0)),
     ]
     for label, pos, target in views:
+        # The cab shot is from the driver's eye, inside the shell. Hide the
+        # shell so the picture shows the hood and the dash, as the game does
+        # (the shell's inside faces are not drawn).
+        inside = label == "tractor-cab"
+        for ob in bpy.data.objects:
+            if ob.name in ("Cab", "Sleeper") or ob.name.startswith("Windshield") or ob.name.startswith("Pillar"):
+                ob.hide_render = inside
         cam.location = T(*pos)
         tgt = Vector(T(*target))
         cam.rotation_euler = (tgt - Vector(cam.location)).to_track_quat("-Z", "Y").to_euler()
