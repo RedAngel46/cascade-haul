@@ -2,6 +2,7 @@
 import * as THREE from "three"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { groundAt, clamp, lerp, signTexture } from "./world.js"
+import { createTruckMaterials, patchMaterial, interiorRole, withAO } from "./truck-materials.js"
 
 export const WB = 6.2        // default wheelbase: front axle to the middle of the drive axles
 export const HITCH = 0.35    // fifth wheel ahead of the drive axles
@@ -27,10 +28,12 @@ export const CARGO = [
 export const TRUCKS = [
   { id: "aero", name: "Aero Sleeper", blurb: "Modern aerodynamic sleeper · 6.2 m wheelbase", url: "models/source/vnl-2025/aero-sleeper.glb",
     scale: 1, wb: 6.2, wheelR: 0.553, front: 7.65, half: 1.25, beam: [0.95, 1.15, 7.55], eye: [0.55, 2.68, 4.85], paint: "#c4c9cf",
-    roles: { sleeper: "paint", metalic_purpura: "accent", morado_ss: "accent", aluminio: "rim", glass122: "glass", llantas: "rubber", plast_drk_01: "dark" }, head: ["Material.002"] },
+    roles: { sleeper: "paint", metalic_purpura: "accent", morado_ss: "accent", aluminio: "rim", glass122: "glass", llantas: "rubber", plast_drk_01: "dark" }, head: ["Material.002"],
+    ownCluster: true, materials: { paint: { color: "#c4c9cf" } } },
   { id: "longhood", name: "Long-Hood Sleeper", blurb: "Classic long hood, chrome grille · 5.1 m wheelbase", url: "models/source/peterbilt-579/truck.glb",
     scale: 1.08, wb: 5.13, wheelR: 0.524, front: 6.22, half: 1.3, beam: [0.95, 0.78, 6.3], eye: [0.45, 2.38, 3.83], paint: "#9c1016",
-    roles: { body: "paint", chrome: "chrome", silver: "rim", glass: "glass", d_glass: "glass", o_glass: "glass", black_m: "dark" }, head: [] },
+    roles: { body: "paint", chrome: "chrome", silver: "rim", glass: "glass", d_glass: "glass", o_glass: "glass", black_m: "dark" }, head: [],
+    materials: {} },
 ]
 export const PAINTS = ["#c4c9cf", "#9c1016", "#14315e", "#1d4a2c", "#101214", "#f1f1ee", "#c98a12", "#5a2a9a"]
 export const truckSpec = (id) => TRUCKS.find((t) => t.id === id) || TRUCKS[0]
@@ -83,8 +86,8 @@ export const VEHICLE_DYNAMICS_CONFIG = {
   trailerEmpty: 7000,       // kg
   trailerCargo: 18000,      // kg of cargo at cargo.mass = 1
   kingpinShare: 0.42,       // share of the trailer's weight on the fifth wheel
-  corneringFront: 7.0,      // C_α per newton of axle load (1/rad), steer axle
-  corneringRear: 9.0,       // C_α per newton of axle load (1/rad), drive tandem (duals: stiffer)
+  corneringFront: 8.0,      // C_α per newton of axle load (1/rad), steer axle
+  corneringRear: 15.0,      // C_α per newton of axle load (1/rad), drive tandem: 8 tyres at a low load each, so stiffer per newton
   mu: 0.85, muGravel: 0.6, muWet: 0.5,
   pacejkaC: 1.35,           // shape: how soon the curve rounds off past its peak
   loadSensitivity: 0.12,    // grip lost per unit of side load above the static side load (steer axle)
@@ -321,7 +324,11 @@ export function stepTruck(t, input, dt, blockedAt) {
       t.vy += vyDot * h; t.r += rDot * h
       t.ay = (f.F * Math.cos(d) + r.F) / A.m
       const Kus = (A.m / A.L) * (A.b / (C.corneringFront * A.Fzf) - A.a / (C.corneringRear * A.Fzr))
-      tele = { vx, af, ar, Fyf: f.F, Fyr: r.F, Fzf: A.Fzf, Fzr: A.Fzr, r: t.r, K: Kus, mu: mu }
+      // Lateral authority check: impulse the tyres apply this substep vs the impulse that would cancel v_y.
+      const Fy = f.F * Math.cos(d) + r.F
+      tele = { vx, vy: t.vy, af, ar, Fyf: f.F, Fyr: r.F, Fzf: A.Fzf, Fzr: A.Fzr, r: t.r, K: Kus, mu: mu,
+        beta: Math.atan2(t.vy, Math.max(0.1, vx)), reqImp: A.m * Math.abs(t.vy), appImp: Math.abs(Fy) * h,
+        Ceff: (Math.abs(af) > 1e-4 ? Math.abs(f.F / af) : C.corneringFront * A.Fzf) + (Math.abs(ar) > 1e-4 ? Math.abs(r.F / ar) : C.corneringRear * A.Fzr) }
     }
     // Blend toward the kinematic state at low speed (and in reverse).
     t.vy = lerp(vyK, t.vy, w); t.r = lerp(rK, t.r, w)
@@ -510,10 +517,51 @@ function gaugeFace() {
   return t
 }
 
+/** Digital instrument cluster: speed and rpm arcs, gear, fuel and air. */
+function drawCluster(g, t) {
+  const W = 512, H = 256, mph = t ? Math.abs(t.speed) * 2.237 : 0, rpm = t ? t.rpm : 650
+  g.fillStyle = "#06090d"; g.fillRect(0, 0, W, H)
+  const arc = (cx, v, max, label, unit, col) => {
+    const a0 = Math.PI * 0.8, a1 = Math.PI * 2.2, r = 92
+    g.lineWidth = 12; g.lineCap = "round"
+    g.strokeStyle = "#1b2430"; g.beginPath(); g.arc(cx, 140, r, a0, a1); g.stroke()
+    g.strokeStyle = col; g.beginPath(); g.arc(cx, 140, r, a0, a0 + (a1 - a0) * Math.min(1, v / max)); g.stroke()
+    g.fillStyle = "#e8eef4"; g.font = "bold 46px Arial"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(Math.round(v)), cx, 140)
+    g.fillStyle = "#7f8fa0"; g.font = "16px Arial"; g.fillText(unit, cx, 178); g.fillText(label, cx, 40)
+  }
+  arc(118, mph, 80, "SPEED", "mph", mph > 65 ? "#ff5a3c" : "#4fb3ff")
+  arc(394, rpm / 100, 25, "ENGINE", "rpm ×100", rpm > 1900 ? "#ff5a3c" : "#ffb347")
+  g.fillStyle = "#e8eef4"; g.font = "bold 40px Arial"; g.textAlign = "center"
+  g.fillText(t ? (t.speed < -0.05 || t.throttle < 0 ? "R" : t.speed < 0.3 && !t.throttle ? "N" : String(t.gear)) : "N", 256, 120)
+  g.fillStyle = "#7f8fa0"; g.font = "14px Arial"; g.fillText("GEAR", 256, 82)
+  const bar = (y, f, label) => { g.fillStyle = "#1b2430"; g.fillRect(206, y, 100, 8); g.fillStyle = f < 0.2 ? "#ff5a3c" : "#5fd38a"; g.fillRect(206, y, 100 * f, 8); g.fillStyle = "#7f8fa0"; g.font = "12px Arial"; g.fillText(label, 256, y - 8) }
+  bar(176, t ? Math.max(0, Math.min(1, t.fuel / TANK)) : 1, "FUEL")
+  bar(214, 0.85, "AIR")
+}
+/** Centre screen: a dark navigation map with the road ahead, the time and the outside temperature. */
+function drawInfotainment(g, t) {
+  const W = 512, H = 256
+  g.fillStyle = "#0b1118"; g.fillRect(0, 0, W, H)
+  g.fillStyle = "#121c26"; g.fillRect(0, 0, W, 30)
+  g.fillStyle = "#cfd8e2"; g.font = "15px Arial"; g.textBaseline = "middle"; g.textAlign = "left"; g.fillText("NAV", 12, 15)
+  g.textAlign = "right"; g.fillText("48°F", W - 12, 15)
+  // A stylised map that drifts with the truck's heading.
+  const h = t ? t.heading : 0
+  g.save(); g.translate(W / 2, 170)
+  g.strokeStyle = "#22303d"; g.lineWidth = 2
+  for (let i = -6; i <= 6; i++) { g.beginPath(); g.moveTo(i * 45 + ((t ? t.odo : 0) * 0.5) % 45, -150); g.lineTo(i * 45 + ((t ? t.odo : 0) * 0.5) % 45, 100); g.stroke() }
+  g.strokeStyle = "#3a4b5c"; g.lineWidth = 10; g.beginPath(); g.moveTo(-260, 40); g.quadraticCurveTo(0, -40, 260, -120); g.stroke()
+  g.strokeStyle = "#ff8a3a"; g.lineWidth = 6; g.beginPath(); g.moveTo(0, 60); g.lineTo(0, -40); g.quadraticCurveTo(10, -100, 120, -130); g.stroke()
+  g.fillStyle = "#4fb3ff"; g.beginPath(); g.moveTo(0, 30); g.lineTo(-12, 56); g.lineTo(12, 56); g.closePath(); g.fill()
+  g.restore()
+  g.fillStyle = "rgba(10,16,22,0.85)"; g.fillRect(12, H - 52, 200, 40)
+  g.fillStyle = "#e8eef4"; g.font = "bold 18px Arial"; g.textAlign = "left"; g.fillText(t ? `${(t.odo / 1609).toFixed(1)} mi driven` : "Ready", 22, H - 32)
+}
+
 /** Truck model from TRUCKS. Origin: ground under the middle of the drive axles; +z forward. */
 export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
   const g = new THREE.Group()
-  const spinners = [], steer = [], cabGlass = []
+  const spinners = [], steer = [], cabGlass = [], screens = []
 
   // Cab interior: Neon's Interior and SteeringWheel parts, moved in here once the model loads.
   // Only shown in the cab camera. The gauge cluster gets a lit dial face.
@@ -526,17 +574,13 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
   // The player's lamps are their own materials, so brake lights don't light up the traffic.
   const headMat = MAT.head.clone(), tailMat = MAT.tail.clone()
   headMat.side = tailMat.side = THREE.DoubleSide
-  // Real finishes instead of the model's flat ones: deep metallic paint under a clear coat
-  // (no painted-on panel lines, which made the cab look like planks), mirror chrome,
-  // polished aluminium wheels, tinted glass and matte tyres.
-  const finish = {
-    paint: new THREE.MeshPhysicalMaterial({ name: "paint", color, metalness: 0.15, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.12 }),
-    accent: new THREE.MeshPhysicalMaterial({ name: "accent", color: "#5a2a9a", metalness: 0.3, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.06 }),
-    chrome: new THREE.MeshPhysicalMaterial({ name: "chrome", color: "#eef1f4", metalness: 1, roughness: 0.07 }),
-    rim: new THREE.MeshPhysicalMaterial({ name: "rim", color: "#dfe3e6", metalness: 1, roughness: 0.17, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
-    glass: new THREE.MeshPhysicalMaterial({ name: "glass", color: "#0d171c", metalness: 0, roughness: 0.03, transparent: true, opacity: 0.58, side: THREE.DoubleSide }),
-    dark: new THREE.MeshPhysicalMaterial({ name: "dark", color: "#141619", metalness: 0.25, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 }),
-  }
+  // Finishes from the shared truck material library (js/truck-materials.js) with this truck's
+  // overrides. Detail and wear are computed in the truck's own frame (root = its inverse matrix).
+  const root = { value: new THREE.Matrix4() }
+  const finish = createTruckMaterials(spec.materials || {}, root)
+  finish.paint.color.set(color)
+  for (const r of ["dashTop", "plastic", "softTouch", "trimDark", "metalTrim", "leather", "fabric", "headliner"]) finish[r].userData.envScale = 0.35
+  finish.glassInside.userData.envScale = 0.12
   const shiny = [...Object.values(finish), ...TRAILER_MATS]
   const ready = new GLTFLoader().loadAsync(new URL("../" + spec.url, import.meta.url).href).then((gltf) => {
     if (view.disposed) return
@@ -551,7 +595,7 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
         const own = finish[role]
         // Some panels of the downloaded model face inward, so keep its double-sided setting.
         if (own) { if (o.material.side === THREE.DoubleSide) own.side = THREE.DoubleSide; o.material = own }
-        else if (role === "rubber") Object.assign(o.material, { roughness: 0.93, metalness: 0 })
+        else patchMaterial(o.material, { root })   // the model's own finish, still visible in the debug views
         if (o.name.startsWith("Head") || spec.head.includes(o.material.name)) o.material = headMat
         if (o.name.startsWith("Tail")) o.material = tailMat
       }
@@ -562,10 +606,29 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
     })
     g.add(gltf.scene)
     const interior = gltf.scene.getObjectByName("Interior"), wheel = gltf.scene.getObjectByName("SteeringWheel")
+    // Cab parts get their finish by name (Dash, Seat, Switch… see INTERIOR_ROLES); the nearest named
+    // ancestor counts, so a part's sub-meshes share its finish. Baked AO comes from vertex colours.
+    for (const part of [interior, wheel]) part?.traverse((o) => {
+      if (!o.isMesh || o.name === "Gauges") return
+      let n = o; while (n && n !== part && interiorRole(n.name) === "plastic" && n.parent) n = n.parent
+      const role = interiorRole(n.name)
+      o.material = withAO(finish[role], o.geometry)
+    })
     inside.scale.setScalar(spec.scale)
     for (const part of [interior, wheel]) if (part) inside.add(part)
+    // Digital cluster (Display) and centre screen (Screen): drawn canvases, lit from behind.
+    for (const [name, draw] of [["Display", drawCluster], ["Screen", drawInfotainment]]) {
+      const m = inside.getObjectByName(name)
+      if (!m?.isMesh) continue
+      const c = document.createElement("canvas"); c.width = 512; c.height = 256
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 4; tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = -1 // model UVs run right-to-left
+      m.material = new THREE.MeshStandardMaterial({ color: "#000", roughness: 0.15, metalness: 0, emissive: "#fff", emissiveMap: tex, emissiveIntensity: 0.85 })
+      screens.push({ c, tex, draw, mat: m.material })
+      draw(c.getContext("2d"), null)
+      tex.needsUpdate = true
+    }
     const gauges = gltf.scene.getObjectByName("Gauges") || inside.getObjectByName("Gauges")
-    if (gauges?.isMesh) gauges.material = gaugeMat
+    if (gauges?.isMesh) { if (spec.ownCluster) gauges.visible = false; else gauges.material = gaugeMat }
     if (wheel) { wheel.rotation.x = -0.35; view.wheelSpin = wheel }
   })
 
@@ -586,7 +649,7 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
   /** The truck's finishes reflect the current sky a little more strongly than the landscape does. */
   const setEnv = (env) => {
     for (const m of shiny) {
-      m.envMap = env; m.envMapIntensity = 1.0
+      m.envMap = env; m.envMapIntensity = m.userData.envScale ?? 1.0
       if (!m.userData.env) { m.needsUpdate = true; m.userData.env = true }
     }
   }
@@ -596,11 +659,21 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
   const dispose = () => {
     view.disposed = true
     model?.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); for (const m of [].concat(o.material)) if (!TRAILER_MATS.includes(m)) { for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) m[k]?.dispose(); m.dispose() } } })
-    for (const m of Object.values(finish)) m.dispose()
+    for (const m of Object.values(finish)) { m.userData.aoTwin?.dispose(); m.dispose() }
     headMat.dispose(); tailMat.dispose(); gaugeMat.map.dispose(); gaugeMat.dispose()
+    for (const sc of screens) { sc.tex.dispose(); sc.mat.dispose() }
     for (const l of [...beams, fill]) l.dispose()
   }
-  const view = { group: g, spec, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv, setPaint, dispose }
+  /** In the cab camera the outside glass would mirror the sky over everything: swap in the light inside glass. */
+  const setCabView = (on) => { for (const m of cabGlass) { m.userData.outside ??= m.material; m.material = on ? finish.glassInside : m.userData.outside } }
+  /** Redraw the cab screens with the truck's state (a few times a second, only when the cab is shown). */
+  let screenAt = 0
+  const updateScreens = (t, now) => {
+    if (!screens.length || now - screenAt < 0.12) return
+    screenAt = now
+    for (const sc of screens) { sc.draw(sc.c.getContext("2d"), t); sc.tex.needsUpdate = true }
+  }
+  const view = { group: g, spec, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv, setPaint, setCabView, updateScreens, root, dispose }
   return view
 }
 
@@ -694,6 +767,8 @@ export function syncTruckView(view, t, trailerView) {
   const g = view.group
   g.position.set(t.x, t.y, t.z)
   g.rotation.set(-t.pitch, t.heading, t.roll, "YXZ")
+  g.updateMatrixWorld(); view.root?.value.copy(g.matrixWorld).invert()   // material detail stays on the truck
+  view.updateScreens?.(t, performance.now() / 1000)
   for (const s of view.spinners) s.rotation.x = t.wheelSpin
   // Unsprung: each wheel stays on the road while the body moves on its springs. A solid axle, so a
   // wheel's travel is the axle's mean travel plus its roll, scaled out from the springs to the wheel.

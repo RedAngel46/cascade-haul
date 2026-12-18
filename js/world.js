@@ -205,6 +205,7 @@ export function townAt(x, z, radius = 140) {
 // --- Terrain heights ------------------------------------------------------------
 
 const N = SEG + 1
+const PAD_FLAT = 11, PAD_EASE = 16   // ground raised around yard and fuel slabs (terrain grid is 10 m)
 export const heights = new Float32Array(N * N)
 {
   const rd = new Float32Array(N * N).fill(1e9), ry = new Float32Array(N * N)
@@ -227,6 +228,18 @@ export const heights = new Float32Array(N * N)
       if (d < 230) h = lerp(h, t.y - 0.3, smooth((230 - d) / 100))
     }
     if (rd[k] < 60) h = lerp(h, ry[k] - 0.25, smooth((60 - rd[k]) / 44))
+    // Depot yards and fuel pads are slabs at town height + 0.3. The ground under and around them is
+    // raised to just below the slab (fully within PAD_FLAT m of its edge, eased out over PAD_EASE m),
+    // so the slab edge meets the ground instead of standing on a 0.6 m step. Never above a road.
+    for (const t of TOWNS) for (const R of [t.yard, t.fuel]) {
+      const dx = x - R.cx, dz = z - R.cz, u = Math.abs(dx * R.ux + dz * R.uz) - R.hu, v = Math.abs(-dx * R.uz + dz * R.ux) - R.hv
+      const out = Math.hypot(Math.max(u, 0), Math.max(v, 0))
+      if (out < PAD_FLAT + PAD_EASE) {
+        let target = t.y + 0.28
+        if (rd[k] < ROAD_HALF + 4) target = Math.min(target, ry[k] + 0.22)
+        h = lerp(h, target, smooth((PAD_FLAT + PAD_EASE - out) / PAD_EASE))
+      }
+    }
     heights[k] = h
   }
 }
@@ -244,13 +257,19 @@ export function groundAt(x, z) {
   for (const t of TOWNS) {
     const dx = x - t.x, dz = z - t.z, d2 = dx * dx + dz * dz
     if (d2 > 160 * 160) continue
-    if (d2 < HUB_R * HUB_R) return { y: t.y + 0.32, paved: true }
-    if (inRect(t.yard, x, z) || inRect(t.fuel, x, z)) return { y: t.y + 0.3, paved: true }
+    if (d2 < HUB_R * HUB_R) return { y: t.y + 0.32, paved: true, src: "hub" }
+    if (inRect(t.yard, x, z)) return { y: t.y + 0.3, paved: true, src: "yard" }
+    if (inRect(t.fuel, x, z)) return { y: t.y + 0.3, paved: true, src: "fuel" }
   }
-  const r = nearestRoad(x, z, ROAD_HALF + 2)
-  if (r && r.d < ROAD_HALF + 1.6) return { y: r.y + (r.d < ROAD_HALF ? 0.3 : 0.24), paved: true }
+  const r = nearestRoad(x, z, ROAD_HALF + 4)
+  if (r && r.d < ROAD_HALF + 1.6) return { y: r.y + (r.d < ROAD_HALF ? 0.3 : 0.24), paved: true, src: r.d < ROAD_HALF ? "road" : "shoulder" }
   const h = terrainAt(x, z)
-  return { y: Math.max(h, WATER - 0.6), paved: false, wet: h < WATER - 0.2, deep: h < WATER - 1.2 }
+  // The embankment (roads.js shoulderRibbon): from the shoulder edge it falls 0.75 m over 2.2 m.
+  if (r && r.d < ROAD_HALF + 3.8) {
+    const bank = r.y + 0.24 - 0.75 * (r.d - (ROAD_HALF + 1.6)) / 2.2
+    if (bank > h) return { y: bank, paved: false, src: "embankment" }
+  }
+  return { y: Math.max(h, WATER - 0.6), paved: false, wet: h < WATER - 0.2, deep: h < WATER - 1.2, src: "terrain" }
 }
 
 // --- Routing (6 towns, so Floyd–Warshall is plenty) ----------------------------

@@ -30,6 +30,11 @@ export const ENGINE_AUDIO_CONFIG = {
   shiftTime: 0.28,          // length of the gear-change dip
   maxOneShots: 6,           // voice budget for hisses, bumps, chimes and accents
   fadeOut: 0.04,            // fade when the game pauses or the tab is hidden
+  beeperFreq: 1030,         // Hz, reverse warning beeper
+  beeperLevel: 0.11,        // at 10 m from the camera, outside
+  beeperOn: 0.5, beeperOff: 0.5, // s
+  beeperCabCut: 900,        // Hz lowpass and level factor heard from inside the cab
+  beeperCabLevel: 0.35,
 }
 
 export function createAudio(C = ENGINE_AUDIO_CONFIG) {
@@ -38,6 +43,7 @@ export function createAudio(C = ENGINE_AUDIO_CONFIG) {
   let fireOsc, fireGain, jakeGain, cruiseOscs = [], cruiseFilt
   let turboGain, turboFilt, roadGain, roadFilt, windGain, hornGain
   let noise = null, oneShots = 0
+  let beepGate, beepFilt, beepLevel, beepNext = 0, beeping = false
   let lastLoad = 0, lastGear = 0, lastBrake = false, lastT = 0, wander = 0, wanderL = 0
 
   const smooth = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -183,6 +189,18 @@ export function createAudio(C = ENGINE_AUDIO_CONFIG) {
     hf.connect(hornGain).connect(out)
     for (const f of [185, 233, 277]) { const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.connect(hf); o.start() }
 
+    // Reverse beeper: a ~1 kHz tone with a little third harmonic, gated 0.5 s on / 0.5 s off with
+    // 6 ms attack and release (no clicks), through a lowpass that closes when you're in the cab.
+    beepGate = ctx.createGain(); beepGate.gain.value = 0
+    beepFilt = ctx.createBiquadFilter(); beepFilt.type = "lowpass"; beepFilt.frequency.value = 8000; beepFilt.Q.value = 0.5
+    beepLevel = ctx.createGain(); beepLevel.gain.value = 0
+    for (const [mul, lvl] of [[1, 1], [3, 0.12], [2, 0.05]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.type = "sine"; o.frequency.value = C.beeperFreq * mul; g.gain.value = lvl
+      o.connect(g).connect(beepGate); o.start()
+    }
+    beepGate.connect(beepFilt).connect(beepLevel).connect(out)
+
     document.addEventListener?.("visibilitychange", () => setActive(active))
     return loadEngine().catch(() => {})
   }
@@ -207,7 +225,7 @@ export function createAudio(C = ENGINE_AUDIO_CONFIG) {
     }, attack + decay)
   }
 
-  function update({ rpm, throttle, speed, paved, braking, loaded, gear }) {
+  function update({ rpm, throttle, speed, paved, braking, loaded, gear, reversing = false, camDist = 10, inCab = false }) {
     if (!ctx) return
     const t = ctx.currentTime, dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t
     const load = Math.min(1, Math.abs(throttle)), sp = Math.abs(speed)
@@ -264,6 +282,21 @@ export function createAudio(C = ENGINE_AUDIO_CONFIG) {
     set(roadFilt.frequency, paved ? 220 + sp * 9 : 140, 0.2)
     set(roadGain.gain, Math.min(0.16, sp * 0.0055) * (paved ? 1 : 2.2) * (loaded ? 1.35 : 1), 0.12)
     set(windGain.gain, sp > 10 ? Math.min(0.09, ((sp - 10) / 22) ** 2 * 0.09) : 0, 0.25)
+    // Reverse beeper: scheduled ahead on the audio clock, so its rhythm never depends on the frame rate.
+    set(beepFilt.frequency, inCab ? C.beeperCabCut : 8000, 0.05)
+    set(beepLevel.gain, C.beeperLevel * (inCab ? C.beeperCabLevel : Math.min(1.6, 10 / Math.max(4, camDist))), 0.05)
+    if (reversing) {
+      if (!beeping) { beeping = true; beepNext = t + 0.02 }
+      while (beepNext < t + 0.25) {
+        const g = beepGate.gain
+        g.setTargetAtTime(1, beepNext, 0.006)
+        g.setTargetAtTime(0, beepNext + C.beeperOn, 0.006)
+        beepNext += C.beeperOn + C.beeperOff
+      }
+    } else if (beeping) {
+      beeping = false
+      beepGate.gain.cancelScheduledValues(t); beepGate.gain.setTargetAtTime(0, t, 0.006)
+    }
     // Air dumps when the pedal comes back up. Applying the brakes is a shorter puff.
     if (lastBrake && !braking) hiss(0.22)
     else if (!lastBrake && braking && sp > 1) hiss(0.08)

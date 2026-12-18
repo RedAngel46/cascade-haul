@@ -11,6 +11,15 @@ import { TOWNS, EDGES, REGION_KEY, DIST, buildWorld, groundAt, route, townAt, in
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS, TRUCKS, PAINTS, truckSpec } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
+import { setMaterialDebug, MATERIAL_DEBUG_NAMES } from "./truck-materials.js"
+let matDebug = 0, cabPreset = 0
+// Cab camera presets, offsets from the truck's eye point (x left, y up, z forward) and a view direction.
+const CAB_PRESETS = [
+  { name: "driver", at: [0, 0, 0], look: [0, -0.3, 1] },
+  { name: "cluster", at: [-0.05, -0.12, 0.35], look: [0, -0.55, 1] },
+  { name: "passenger", at: null, look: [0.85, -0.25, 0.55] },
+  { name: "sleeper", at: null, look: [0, -0.1, 1] },
+]
 import { createHud, money, clock } from "./hud.js"
 import { createClouds, createHorizonSampler, fogParams, fogSunDir, fogSunColor } from "./atmosphere.js"
 import { ACTIONS, loadBinds, resetBinds, held, hit, label, primary, codes, setSlot } from "./binds.js"
@@ -132,6 +141,7 @@ function yardPose(ti) {
 }
 
 const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, home: 0, name: "", company: "", job: null, showMap: false, cam: 0, lowFuelWarned: false }
+let groundMeshes = null, groundText = "", groundFrame = 0   // ground telemetry (see groundTele)
 // Your truck and paint, chosen on the title screen and kept in this browser.
 const PICK_KEY = "cascade-haul-truck"
 const pick = (() => { try { return { id: "aero", paint: null, ...JSON.parse(localStorage.getItem(PICK_KEY)) } } catch { return { id: "aero", paint: null } } })()
@@ -142,7 +152,7 @@ function chooseTruck(id, paint) {
   const spec = truckSpec(id)
   if (spec.id !== view.spec.id) {
     paint = paint || spec.paint
-    scene.remove(view.group); view.dispose()
+    scene.remove(view.group); view.dispose(); groundMeshes = null
     view = createTruckView(spec, paint)
     scene.add(view.group)
     if (envRT) view.setEnv(envRT.texture)
@@ -284,10 +294,13 @@ addEventListener("keydown", (e) => {
   }
   if (hit("pause", e.code)) return togglePause()
   if (state.mode !== "drive") return
-  if (hit("camera", e.code)) { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
+  if (hit("camera", e.code)) { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; cabPreset = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
   if (hit("map", e.code)) state.showMap = !state.showMap
   if (hit("horn", e.code)) audio.horn(true)
   if (e.code === "KeyT") $("tele").hidden = !$("tele").hidden   // vehicle-dynamics telemetry
+  // Inspection: I cycles the material channel on every truck; O steps through the cab camera presets.
+  if (e.code === "KeyI") { matDebug = (matDebug + 1) % MATERIAL_DEBUG_NAMES.length; setMaterialDebug(matDebug); hud.toast(`Material view: ${MATERIAL_DEBUG_NAMES[matDebug]}`, 1400) }
+  if (e.code === "KeyO") { state.cam = 1; cabPreset = (cabPreset + 1) % CAB_PRESETS.length; orbitYaw = orbitPitch = 0; hud.toast(`Cab camera: ${CAB_PRESETS[cabPreset].name}`, 1400) }
   if (hit("board", e.code)) act("E")
   if (hit("fuel", e.code)) act("F")
   if (hit("repair", e.code)) act("R")
@@ -405,6 +418,26 @@ function askConfirm(text) {
 const RESET_Q = "Start a new career? Your money and deliveries will be reset."
 
 let audioActive = true
+// Ground check for the telemetry: physics ground (groundAt) vs the visible surface (a ray onto the
+// world's ground meshes) under each wheel. Refreshed every few frames while the readout is open.
+const groundRay = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0)
+function groundTele() {
+  if (groundFrame++ % 6) return groundText
+  if (!groundMeshes) {
+    groundMeshes = []
+    scene.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && o.geometry && !o.material.transparent) { o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox; if (Math.max(b.max.x - b.min.x, b.max.z - b.min.z) > 6) groundMeshes.push(o) } })
+    groundMeshes = groundMeshes.filter((o) => { let p = o; while (p) { if (p === view.group || p === trailerView?.group) return false; p = p.parent } return true })
+  }
+  const fx = Math.sin(truck.heading), fz = Math.cos(truck.heading), lx = Math.cos(truck.heading), lz = -Math.sin(truck.heading), L = truck.wb || 6.2
+  const rows = [["FL", L, 1.02], ["FR", L, -1.02], ["RL", 0, 1.02], ["RR", 0, -1.02]].map(([n, a, sd]) => {
+    const x = truck.x + fx * a + lx * sd, z = truck.z + fz * a + lz * sd, g = groundAt(x, z)
+    groundRay.set(v1.set(x, g.y + 3, z), DOWN); groundRay.far = 8
+    const hit = groundRay.intersectObjects(groundMeshes, false).find((h) => h.face && Math.abs(h.face.normal.y) > 0.5)
+    return `${n} ${(g.src || "?").padEnd(10)} hitΔ ${hit ? ((hit.point.y - g.y) * 100).toFixed(1).padStart(5) + " cm" : "   —"}`
+  })
+  groundText = "\n— ground (physics vs visible) —\n" + rows.join("\n")
+  return groundText
+}
 let session = false   // a career is running (the title menu was opened with Esc)
 function startGame(fromSave, home = 0) {
   audio.start()
@@ -721,7 +754,7 @@ function updateCamera(dt, time) {
   // The cab is furnished from every camera (you see it through the glass); only the cab camera drops the glass.
   const cabView = state.mode !== "title" && state.cam === 1
   view.inside.visible = true
-  for (const m of view.cabGlass) m.visible = !cabView
+  view.setCabView(cabView)
   camera.up.copy(UP)
   if (state.mode === "title") {
     // Showroom: the truck fills the middle of the screen, seen from its front three-quarter, swaying
@@ -754,8 +787,13 @@ function updateCamera(dt, time) {
     const [ex, ey, ez] = view.spec.eye
     // The driver's seat rides on the cab's air springs: a little extra lean, nod and bounce.
     const seat = t.susp ? t.susp.seat : { r: 0, p: 0, y: 0 }
-    const eye = view.group.localToWorld(v1.set(ex, ey + seat.y, ez))
-    const look = view.group.localToWorld(v2.set(ex + Math.sin(orbitYaw) * Math.cos(orbitPitch), ey + seat.y - 0.2 + Math.sin(orbitPitch) - seat.p, ez + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
+    const P = CAB_PRESETS[cabPreset]
+    // Passenger: mirrored across the cab. Sleeper: behind the seats, near the centre line.
+    const at = P.name === "passenger" ? [-2 * ex, 0, 0] : P.name === "sleeper" ? [-ex, 0.05, -1.5] : P.at
+    const px = ex + at[0], py = ey + at[1] + seat.y, pz = ez + at[2]
+    const yaw = Math.atan2(P.look[0], P.look[2]) + orbitYaw, pitch = Math.atan2(P.look[1], Math.hypot(P.look[0], P.look[2])) + orbitPitch
+    const eye = view.group.localToWorld(v1.set(px, py, pz))
+    const look = view.group.localToWorld(v2.set(px + Math.sin(yaw) * Math.cos(pitch), py + Math.sin(pitch) - seat.p, pz + Math.cos(yaw) * Math.cos(pitch)))
     camera.position.copy(eye)
     camera.up.set(-Math.sin(seat.r), Math.cos(seat.r), 0).applyQuaternion(view.group.quaternion)
     camera.lookAt(look)
@@ -820,7 +858,10 @@ function frame(now) {
   updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
   const soundOn = state.mode !== "title"   // silent in the main menu; the tab being hidden is handled in audio.js
   if (soundOn !== audioActive) { audioActive = soundOn; audio.setActive(soundOn) }
-  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer, gear: truck.gear })
+  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer, gear: truck.gear,
+    // Reverse gear: actually rolling backwards, or the reverse pedal held from a stop (not braking while rolling forward).
+    reversing: state.mode === "drive" && (truck.speed < -0.05 || (truck.throttle < 0 && truck.speed <= 0.3)),
+    camDist: camera.position.distanceTo(v3v.set(truck.x, truck.y + 1.5, truck.z)), inCab: state.cam === 1 })
   if (state.mode !== "title") hud.update(state, truck, gps)
   if (!$("tele").hidden && truck.tele) {
     const T = truck.tele, deg = (x) => ((x * 180) / Math.PI).toFixed(2).padStart(7), kN = (x) => (x / 1000).toFixed(1).padStart(7)
@@ -834,7 +875,11 @@ K_us      ${(T.K * 180 / Math.PI * 9.81).toFixed(2).padStart(7)} °/g   mu ${T.m
 — suspension (FL FR RL RR) —
 travel    ${T.c.map((c) => (c * 100).toFixed(1).padStart(6)).join("")}  cm
 F_z       ${T.Fz.map((f) => (f / 1000).toFixed(1).padStart(6)).join("")}  kN
-bodyRoll  ${deg(T.roll)} °     bodyPitch ${deg(T.pitch)} °` : "")
+bodyRoll  ${deg(T.roll)} °     bodyPitch ${deg(T.pitch)} °` : "") + `
+— lateral grip —
+speed ${(T.vx * 2.23694).toFixed(1)} mph   vFwd ${T.vx.toFixed(2)}  vLat ${(T.vy ?? 0).toFixed(3)} m/s   ratio ${((T.vy ?? 0) / Math.max(0.1, T.vx)).toFixed(4)}
+slip β ${deg(T.beta ?? 0)} °   lat impulse req ${((T.reqImp ?? 0) / 1000).toFixed(2)} / applied ${((T.appImp ?? 0) / 1000).toFixed(2)} kN·s per substep
+C_eff ${((T.Ceff ?? 0) / 1000).toFixed(0)} kN/rad` + groundTele()
   }
   filmPass.uniforms.time.value = time
   clouds.uniforms.time.value = time
@@ -856,6 +901,6 @@ Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).th
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   setTrailer, CARGO, camera, scene, get view() { return view },
-  drive(seconds, inp, blocked) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, blocked === undefined ? world.blockedAt : blocked) },
+  drive(seconds, inp, blocked, hz = 60) { for (let i = 0; i < Math.round(seconds * hz); i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / hz, blocked === undefined ? world.blockedAt : blocked) },
   /** Hold the chase camera at an angle (for screenshots and tests). */
   orbit(yaw, pitch = 0, z = 1) { orbitYaw = yaw; orbitPitch = pitch; zoom = z; lastDrag = performance.now() + 1e9 } }
