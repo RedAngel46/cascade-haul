@@ -118,6 +118,12 @@ export function createHud(world) {
     const x = W * 0.66, bw = W * 0.3
     const gear = t.speed < -0.1 || t.throttle < 0 ? "R" : Math.abs(t.speed) < 0.1 && t.throttle === 0 ? "N" : "A" + t.gear
     gg.textAlign = "left"; gg.fillStyle = "#fff"; gg.font = `600 ${H * 0.17}px system-ui`; gg.fillText(gear, x, H * 0.2)
+    // Steering wheel position: a bar that fills left or right from the centre.
+    { const sx = x + bw * 0.42, sw = bw * 0.58, cx2 = sx + sw / 2, sy = H * 0.18, w = clamp(t.wheel || 0, -1, 1)
+      gg.fillStyle = "rgba(255,255,255,0.15)"; gg.fillRect(sx, sy, sw, H * 0.045)
+      gg.fillStyle = "#ffcf3d"; gg.fillRect(w > 0 ? cx2 - (sw / 2) * w : cx2, sy, (sw / 2) * Math.abs(w), H * 0.045)
+      gg.fillStyle = "#fff"; gg.fillRect(cx2 - 1, sy - H * 0.02, 2, H * 0.085)
+      gg.fillStyle = "rgba(255,255,255,0.65)"; gg.font = `${H * 0.065}px system-ui`; gg.fillText("STEER", sx, sy - H * 0.06) }
     const bar = (y, label, f, color) => {
       gg.fillStyle = "rgba(255,255,255,0.65)"; gg.font = `${H * 0.065}px system-ui`; gg.fillText(label, x, y - H * 0.06)
       gg.fillStyle = "rgba(255,255,255,0.15)"; gg.fillRect(x, y, bw, H * 0.045)

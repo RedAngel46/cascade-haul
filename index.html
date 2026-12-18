@@ -60,7 +60,7 @@
       </nav>
       <aside class="profile" id="profile">
         <div class="avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10v9H3zM13 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></div>
-        <div class="who"><b id="profName">New driver</b><span id="profTruck"></span></div>
+        <div class="who"><b id="profName">New driver</b><span id="profCompany" class="company"></span><span id="profTruck"></span></div>
         <div class="stats"><div><small>Balance</small><b id="profMoney">$2,500</b></div><div><small>Deliveries</small><b id="profDeliv">0</b></div><div><small>Home</small><b id="profHome">Morton</b></div></div>
       </aside>
       <div class="version"><span id="saveNote">Progress saves in this browser.</span><br>Cascade Haul · version 0.9 · December 2026</div>
@@ -79,7 +79,11 @@
     <div id="homePick" class="overlay" hidden>
       <div class="card home-card">
         <div class="brand small-brand">Choose your home base</div>
-        <p class="tag">This is where your career starts: your garage and your first freight board. Pick a town on the map or in the list.</p>
+        <p class="tag">Tell us who you are, then pick where your career starts: your garage and your first freight board.</p>
+        <div class="who-row">
+          <label>Your name<input id="inName" maxlength="28" placeholder="e.g. Sam Carter"></label>
+          <label>Company name<input id="inCompany" maxlength="32" placeholder="e.g. Carter Freight Lines"></label>
+        </div>
         <div class="home-grid">
           <svg id="homeMap"></svg>
           <div id="homeList" class="home-list"></div>

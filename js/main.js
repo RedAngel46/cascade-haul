@@ -131,7 +131,7 @@ function yardPose(ti) {
   return { x: Y.cx + Y.ux * 4.5, z: Y.cz + Y.uz * 4.5, heading: Math.atan2(-Y.ux, -Y.uz) }
 }
 
-const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, home: 0, job: null, showMap: false, cam: 0, lowFuelWarned: false }
+const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, home: 0, name: "", company: "", job: null, showMap: false, cam: 0, lowFuelWarned: false }
 // Your truck and paint, chosen on the title screen and kept in this browser.
 const PICK_KEY = "cascade-haul-truck"
 const pick = (() => { try { return { id: "aero", paint: null, ...JSON.parse(localStorage.getItem(PICK_KEY)) } } catch { return { id: "aero", paint: null } } })()
@@ -174,7 +174,7 @@ function loadSave() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) } 
 function save() {
   try {
     const j = state.job
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown, home: state.home,
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown, home: state.home, name: state.name, company: state.company,
       odo: truck.odo, fuel: truck.fuel, damage: truck.damage, pos: { x: truck.x, z: truck.z, heading: truck.heading },
       job: j && { from: j.from, to: j.to, cargo: j.cargo.name, dist: j.dist, pay: j.pay, due: j.due, damage0: j.damage0, carried: j.carried || 0 } }))
   } catch { /* private mode: play without saving */ }
@@ -269,6 +269,7 @@ addEventListener("keydown", (e) => {
     renderControlList()
     return
   }
+  if (e.target.tagName === "INPUT") return   // typing your name or company
   if (!$("keys").hidden) {
     if (e.code === "Escape") closeKeys()
     return
@@ -396,11 +397,11 @@ function startGame(fromSave, home = 0) {
   audio.start()
   const s = fromSave && loadSave()
   if (s) {
-    Object.assign(state, { money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown, home: s.home ?? 0 })
+    Object.assign(state, { money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown, home: s.home ?? 0, name: s.name || "", company: s.company || "" })
     newTruck(s.lastTown || 0)
     Object.assign(truck, { odo: s.odo || 0, fuel: s.fuel ?? TANK, damage: s.damage || 0 })
   } else {
-    Object.assign(state, { money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: home, home, job: null })
+    Object.assign(state, { money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: home, home, job: null, name: $("inName").value.trim(), company: $("inCompany").value.trim() })
     newTruck(home)
   }
   setTrailer(null)
@@ -462,6 +463,7 @@ function openHomePicker() {
   $("homeMap").innerHTML = `<g class="roads">${roads}</g>` + TOWNS.map((t, i) => `<g class="pin" data-home="${i}" transform="translate(${X(t.x).toFixed(1)},${Z(t.z).toFixed(1)})"><circle r="11"/><text y="-17">${t.name}</text></g>`).join("")
   $("homeList").innerHTML = states.map((st) => `<div class="label">${st}</div>` + TOWNS.map((t, i) => (t.state === st ? `<button data-home="${i}"><b>${t.name}</b><span>${t.depot}</span></button>` : "")).join("")).join("")
   selectHome(homePick)
+  const s = loadSave(); if (s) { $("inName").value ||= s.name || ""; $("inCompany").value ||= s.company || "" }
   $("homePick").hidden = false
 }
 function selectHome(i) {
@@ -565,7 +567,8 @@ function refreshTitle() {
   $("profMoney").textContent = money(s ? s.money : 2500)
   $("profDeliv").textContent = s ? s.deliveries : 0
   $("profHome").textContent = TOWNS[s ? s.home ?? s.lastTown : 0].name
-  $("profName").textContent = s && s.deliveries > 0 ? "Owner-operator" : "New driver"
+  $("profName").textContent = (s && s.name) || (s && s.deliveries > 0 ? "Owner-operator" : "New driver")
+  $("profCompany").textContent = (s && s.company) || ""
 }
 refreshTitle()
 function renderProfileTruck() { $("profTruck").textContent = truckSpec(pick.id).name }

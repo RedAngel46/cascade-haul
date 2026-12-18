@@ -27,7 +27,7 @@ page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
 const shot = async (name, wait = 1500) => { await page.waitForTimeout(wait); await page.screenshot({ path: `${shots}/${name}.png` }) }
 const H = (fn, arg) => page.evaluate(fn, arg)
 
-await page.goto(url)
+await page.goto(url, { timeout: 180000 })
 await page.waitForFunction(() => window.__haul, null, { timeout: 60000 }).catch((e) => { console.error("page errors:", errors); throw e })
 await shot("1-title", 3000)
 
