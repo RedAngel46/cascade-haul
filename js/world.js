@@ -317,6 +317,14 @@ export function route(x, z, dest) {
 
 // --- Canvas textures ---------------------------------------------------------------
 
+// Truck stop layout in the station's own frame (x = out from the square along the lanes, z = across).
+export const STATION = {
+  canopy: { w: 16, d: 17, h: 5.6 },
+  islands: [-3.6, 3.6],
+  columns: [[-4.2, -3.6], [4.2, -3.6], [-4.2, 3.6], [4.2, 3.6]],
+  shop: { x: 2, z: -12.4, w: 15, d: 5, h: 4.2 },
+  sign: { x: -11.5, z: 12.5 },
+}
 export function canvasTex(w, h, draw, srgb = true) {
   const c = document.createElement("canvas")
   c.width = w; c.height = h
@@ -485,6 +493,60 @@ export function buildWorld(scene, opts = {}) {
   const bulbMat = new THREE.MeshStandardMaterial({ color: "#fff3cf", emissive: "#ffd98a", emissiveIntensity: 0 })
   night.push([bulbMat, 4])
   const signs = []
+  // --- Truck stop ---------------------------------------------------------------------------------
+  const stationMats = (() => {
+    const white = new THREE.MeshStandardMaterial({ color: "#eeece6", roughness: 0.45, metalness: 0.1 })
+    const fascia = new THREE.MeshStandardMaterial({ roughness: 0.4, emissive: "#ffffff", emissiveIntensity: 0, map: canvasTex(1024, 64, (g, w, h) => {
+      g.fillStyle = "#f4f2ec"; g.fillRect(0, 0, w, h)
+      g.fillStyle = "#1d5c8f"; g.fillRect(0, h * 0.62, w, h * 0.22)
+      g.fillStyle = "#e0a419"; g.fillRect(0, h * 0.84, w, h * 0.08)
+      g.fillStyle = "#1d5c8f"; g.font = "bold 34px Arial"; g.textAlign = "center"
+      for (const x of [0.25, 0.75]) g.fillText("DIESEL  ·  FUEL  ·  24 HRS", w * x, h * 0.5)
+    }) })
+    night.push([fascia, 0.25])
+    const under = new THREE.MeshStandardMaterial({ color: "#d9d9d6", roughness: 0.7 })
+    const panel = new THREE.MeshStandardMaterial({ color: "#fffaf0", emissive: "#fff4dc", emissiveIntensity: 0.15 })
+    night.push([panel, 3.5])
+    const curb = surfaceMaterial("concrete", { tile: 2, color: "#d8d4ca", macro: 0.1, key: "island" })
+    const bollard = new THREE.MeshStandardMaterial({ color: "#f2c21b", roughness: 0.5 })
+    const pumpBody = new THREE.MeshStandardMaterial({ color: "#f1f0ec", roughness: 0.35, metalness: 0.05 })
+    const pumpDark = new THREE.MeshStandardMaterial({ color: "#26292c", roughness: 0.55 })
+    const hose = new THREE.MeshStandardMaterial({ color: "#121314", roughness: 0.7 })
+    const pumpFace = new THREE.MeshStandardMaterial({ roughness: 0.3, emissive: "#ffffff", emissiveIntensity: 0.05, map: canvasTex(256, 512, (g, w, h) => {
+      g.fillStyle = "#f1f0ec"; g.fillRect(0, 0, w, h)
+      g.fillStyle = "#1d5c8f"; g.fillRect(0, 0, w, h * 0.16)
+      g.fillStyle = "#fff"; g.font = "bold 40px Arial"; g.textAlign = "center"; g.fillText("DIESEL", w / 2, h * 0.11)
+      g.fillStyle = "#101418"; g.fillRect(w * 0.1, h * 0.2, w * 0.8, h * 0.26)
+      g.fillStyle = "#7dff9a"; g.font = "bold 34px monospace"; g.textAlign = "right"
+      g.fillText("0.000", w * 0.84, h * 0.28); g.fillText("$0.00", w * 0.84, h * 0.36); g.fillText("3.80", w * 0.84, h * 0.44)
+      g.fillStyle = "#2b3034"; g.fillRect(w * 0.3, h * 0.52, w * 0.4, h * 0.14)
+      for (let i = 0; i < 12; i++) { g.fillStyle = "#5c6368"; g.fillRect(w * 0.33 + (i % 3) * w * 0.12, h * 0.535 + Math.floor(i / 3) * h * 0.03, w * 0.09, h * 0.022) }
+      g.fillStyle = "#e0a419"; g.fillRect(0, h * 0.94, w, h * 0.06)
+    }) })
+    night.push([pumpFace, 0.5])
+    const glass = new THREE.MeshStandardMaterial({ color: "#20303a", roughness: 0.08, metalness: 0.4, emissive: "#ffe9c0", emissiveIntensity: 0 })
+    night.push([glass, 0.6])
+    const shopWall = new THREE.MeshStandardMaterial({ color: "#b9ad99", roughness: 0.85, map: canvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = "#b9ad99"; g.fillRect(0, 0, w, h)
+      for (let y = 0; y < h; y += 16) for (let x = (y / 16) % 2 ? 0 : 16; x < w; x += 32) { g.fillStyle = "rgba(60,40,20,0.08)"; g.fillRect(x, y, 30, 14) }
+    }) })
+    shopWall.map.wrapS = shopWall.map.wrapT = THREE.RepeatWrapping; shopWall.map.repeat.set(4, 1)
+    const priceSign = new THREE.MeshStandardMaterial({ roughness: 0.4, emissive: "#ffffff", emissiveIntensity: 0, map: canvasTex(256, 512, (g, w, h) => {
+      g.fillStyle = "#1d5c8f"; g.fillRect(0, 0, w, h)
+      g.fillStyle = "#fff"; g.font = "bold 54px Arial"; g.textAlign = "center"; g.fillText("FUEL", w / 2, h * 0.14)
+      g.fillStyle = "#e0a419"; g.fillRect(0, h * 0.19, w, h * 0.025)
+      const row = (y, name, price) => { g.fillStyle = "#101418"; g.fillRect(w * 0.06, y, w * 0.88, h * 0.16); g.fillStyle = "#fff"; g.font = "bold 26px Arial"; g.textAlign = "left"; g.fillText(name, w * 0.1, y + h * 0.1); g.fillStyle = "#ff5a3c"; g.font = "bold 50px monospace"; g.textAlign = "right"; g.fillText(price, w * 0.9, y + h * 0.115) }
+      row(h * 0.26, "DIESEL", "3.80"); row(h * 0.45, "REG", "3.29"); row(h * 0.64, "DEF", "3.49")
+      g.fillStyle = "#fff"; g.font = "bold 23px Arial"; g.textAlign = "center"; g.fillText("TRUCKS WELCOME", w / 2, h * 0.92)
+    }) })
+    night.push([priceSign, 0.7])
+    // Night light pool on the pad under the canopy (cheaper than real lights in every town).
+    const pool = new THREE.MeshStandardMaterial({ color: "#000", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      emissive: "#ffe8c4", emissiveIntensity: 0, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
+      emissiveMap: canvasTex(128, 128, (g, w, h) => { const r = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2); r.addColorStop(0, "#fff"); r.addColorStop(0.55, "#bbb"); r.addColorStop(1, "#000"); g.fillStyle = r; g.fillRect(0, 0, w, h) }) })
+    night.push([pool, 0.55])
+    return { pool, white, fascia, under, panel, curb, bollard, pumpBody, pumpDark, hose, pumpFace, glass, shopWall, priceSign }
+  })()
   const barkMap = canvasTex(128, 256, (g, w, h) => {
     g.fillStyle = "#6a4a30"; g.fillRect(0, 0, w, h)
     const r = rng(4)
@@ -642,22 +704,15 @@ export function buildWorld(scene, opts = {}) {
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(F.hu * 2, F.hv * 2).rotateX(-Math.PI / 2), padMat)
     pad.position.set(F.cx, t.y + 0.3, F.cz); pad.rotation.y = -F.angle; pad.receiveShadow = true
     scene.add(pad)
-    const canopy = new THREE.Group()
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(14, 0.8, 18), [metalMat, metalMat, new THREE.MeshStandardMaterial({ color: "#d63a2f", roughness: 0.6 }), bulbMat, metalMat, metalMat])
-    roof.position.y = 6.2; roof.castShadow = true
-    canopy.add(roof)
-    for (const [px, pz] of [[-5, -6], [5, -6], [-5, 6], [5, 6]]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6, 0.4), metalMat); post.position.set(px, 3, pz); canopy.add(post) }
-    for (const pz of [-3, 3]) {
-      const pump = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.8, 0.8), new THREE.MeshStandardMaterial({ color: "#e8e4da", roughness: 0.6 }))
-      pump.position.set(0, 0.9, pz); pump.castShadow = true; canopy.add(pump)
-    }
-    canopy.position.set(F.cx, t.y + 0.3, F.cz); canopy.rotation.y = -F.angle
-    scene.add(canopy)
-    for (const pz of [-3, 3]) addObstacle({ x: F.cx - F.uz * pz, z: F.cz + F.ux * pz, r: 0.9 })
-    const fuelSign = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), new THREE.MeshStandardMaterial({ map: signTexture([{ text: "DIESEL", size: 80 }], { bg: "#b8312a", w: 256, h: 128 }), emissive: "#fff", emissiveIntensity: 0 }))
-    night.push([fuelSign.material, 0.35])
-    fuelSign.position.set(F.cx, t.y + 8.2, F.cz); fuelSign.rotation.y = Math.atan2(-F.ux, -F.uz)
-    scene.add(fuelSign)
+    // A roadside truck stop: canopy over two pump islands, a shop and a price sign. Local frame:
+    // x runs out from the square (lanes), z across them.
+    const st = buildStation(t)
+    st.position.set(F.cx, t.y + 0.3, F.cz); st.rotation.y = -F.angle
+    scene.add(st)
+    const toW = (lx, lz) => ({ x: F.cx + F.ux * lx - F.uz * lz, z: F.cz + F.uz * lx + F.ux * lz })
+    for (const lz of STATION.islands) addObstacle({ ...toW(0, lz), ux: F.ux, uz: F.uz, hu: 4.75, hv: 0.65 })
+    { const c = toW(STATION.shop.x, STATION.shop.z); addObstacle({ ...c, ux: F.ux, uz: F.uz, hu: STATION.shop.w / 2, hv: STATION.shop.d / 2 }) }
+    { const c = toW(STATION.sign.x, STATION.sign.z); addObstacle({ ...c, r: 0.6 }) }
 
     // Lamps around the square.
     const busy = [...t.roads.map((r) => r.angle), Y.angle, F.angle]
@@ -710,6 +765,53 @@ export function buildWorld(scene, opts = {}) {
       const p = new THREE.Vector3(px, 0, -0.05).applyMatrix4(s.matrixWorld)
       addObstacle({ x: p.x, z: p.z, r: 0.2 })
     }
+  }
+
+  function buildStation() {
+    const M = stationMats, g = new THREE.Group(), box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o }
+    // Canopy: deck, fascia band and recessed light panels underneath.
+    const C = STATION.canopy
+    box(C.w, 0.5, C.d, M.under, 0, C.h + 0.25, 0)
+    box(C.w + 0.3, 1.1, 0.15, M.fascia, 0, C.h + 0.35, C.d / 2 + 0.08); box(C.w + 0.3, 1.1, 0.15, M.fascia, 0, C.h + 0.35, -C.d / 2 - 0.08).rotation.y = Math.PI
+    box(0.15, 1.1, C.d + 0.3, M.white, C.w / 2 + 0.08, C.h + 0.35, 0); box(0.15, 1.1, C.d + 0.3, M.white, -C.w / 2 - 0.08, C.h + 0.35, 0)
+    for (let x = -C.w / 2 + 2.5; x < C.w / 2 - 1; x += 3.5) for (let z = -C.d / 2 + 2; z < C.d / 2 - 1; z += 3.4) {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9).rotateX(Math.PI / 2), M.panel); p.position.set(x, C.h - 0.01, z); g.add(p)
+    }
+    { const pl = new THREE.Mesh(new THREE.PlaneGeometry(C.w * 1.5, C.d * 1.5).rotateX(-Math.PI / 2), M.pool); pl.position.y = 0.03; pl.renderOrder = 2; g.add(pl) }
+    for (const [x, z] of STATION.columns) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, C.h, 12), M.white); c.position.set(x, C.h / 2, z); c.castShadow = true; g.add(c) }
+    // Islands with two dispensers each, hoses and yellow bollards.
+    for (const z of STATION.islands) {
+      box(9.5, 0.2, 1.3, M.curb, 0, 0.1, z)
+      for (const x of [-4.4, 4.4]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.1, 10), M.bollard); b.position.set(x, 0.75, z); b.castShadow = true; g.add(b) }
+      for (const x of [-2.2, 2.2]) {
+        box(0.9, 0.35, 0.7, M.pumpDark, x, 0.37, z)
+        const body = box(0.85, 1.9, 0.62, M.pumpBody, x, 1.5, z)
+        for (const side of [1, -1]) {
+          const face = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.6), M.pumpFace); face.position.set(x, 1.55, z + side * 0.32); if (side < 0) face.rotation.y = Math.PI; g.add(face)
+          box(0.08, 0.5, 0.14, M.pumpDark, x + 0.47, 1.4, z + side * 0.2)   // nozzle holster
+          const h = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.025, 6, 16, Math.PI), M.hose); h.position.set(x + 0.48, 1.05, z + side * 0.2); h.rotation.set(0, Math.PI / 2, -Math.PI / 2); g.add(h)
+        }
+        box(0.95, 0.25, 0.7, M.white, x, 2.55, z)
+        void body
+      }
+    }
+    // Shop: brick walls, flat roof with an overhang, glass front facing the pumps.
+    const S = STATION.shop
+    box(S.w, S.h, S.d, [M.shopWall, M.shopWall, M.white, M.under, M.shopWall, M.shopWall], S.x, S.h / 2, S.z)
+    box(S.w + 1.2, 0.35, S.d + 1.6, M.white, S.x, S.h + 0.17, S.z + 0.4)
+    const front = Math.sign(-S.z)
+    for (let x = S.x - S.w / 2 + 1.2; x < S.x + S.w / 2 - 1; x += 2.6) {
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(2.2, x > S.x - 1.5 && x < S.x + 1.2 ? 2.4 : 1.8), M.glass)
+      win.position.set(x + 1.1, x > S.x - 1.5 && x < S.x + 1.2 ? 1.2 : 1.6, S.z + front * (S.d / 2 + 0.01)); if (front < 0) win.rotation.y = Math.PI; g.add(win)
+    }
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(S.w, 0.9), M.fascia); band.position.set(S.x, S.h - 0.6, S.z + front * (S.d / 2 + 0.02)); if (front < 0) band.rotation.y = Math.PI; g.add(band)
+    // Price sign on a pole by the entrance.
+    const P = STATION.sign
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 7, 10), M.white); pole.position.set(P.x, 3.5, P.z); g.add(pole)
+    // Faces point along the lanes, toward traffic coming from the square and from beyond.
+    box(0.4, 4.6, 2.4, M.white, P.x, 9.2, P.z)
+    for (const side of [1, -1]) { const f = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 4.4), M.priceSign); f.position.set(P.x + side * 0.21, 9.2, P.z); f.rotation.y = side * Math.PI / 2; g.add(f) }
+    return g
   }
 
   function roadSign(lines, bg = "#1f6b3a", fg = "#fff", width = 6.5) {

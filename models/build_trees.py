@@ -221,82 +221,87 @@ def trunk_profile(height, r0, r1, segs, lean_top):
 
 
 def conifer_crown(bm, uv, col, spec, lod, uvrect, mat_index):
+    """A spiral of curved branches, not flat shelves. Narrow sprays fill the cone."""
     rng = random.Random(spec["seed"] + lod * 17)
     h = spec["height"]
     p = spec["lod0"] if lod == 0 else spec["lod1"]
-    layers = [(1.0, p["arms"], p["segs"])]
-    if p.get("inner"):
-        layers.append((p["inner"], max(4, p["arms"] // 2), max(1, p["segs"] - 1)))
-    for scale, arms, segs in layers:
-        for w in range(p["whorls"]):
-            u = (w + 0.35) / p["whorls"]
+    groups = [(p["count"], 1.0, True)]
+    if p.get("fill"):
+        groups.append((p["fill"], 0.58, False))
+    golden = math.pi * (3.0 - math.sqrt(5.0))
+    for count, scale, twigs in groups:
+        segs = p["segs"]
+        for i in range(count):
+            u = (i + 0.5) / count
             z = h * (spec["crown0"] + (1.0 - spec["crown0"]) * u)
             rad = spec["crown_r"] * scale * ((1.0 - u) ** spec["taper"])
-            rad = max(rad, 0.35)
+            rad = max(rad, 0.4)
             lean = 0.0
             if spec["lean"] and z / h > 0.62:
                 lean = ((z / h - 0.62) / 0.38) ** 2 * spec["lean"]
-            spin = w * 2.399963 + lod
-            for arm in range(arms):
-                ang = spin + arm / arms * math.tau + rng.uniform(-0.08, 0.08)
-                direction = Vector((math.cos(ang), math.sin(ang), 0.0))
-                length = rad * rng.uniform(0.92, 1.05)
-                pts = []
-                for s in range(segs + 1):
-                    t = s / segs
-                    droop = spec["droop"] * (t ** 1.35) * (0.35 + 0.65 * u) * length
-                    pos = Vector((lean, 0.0, z)) + direction * (length * t)
-                    pos.z -= droop
-                    pos.z = max(0.35, min(h, pos.z))
-                    pts.append(pos)
-                for s in range(segs):
-                    width = max(0.45, length * (0.42 if lod == 0 else 0.62) * (1.05 - 0.35 * s / segs))
-                    t0 = s / segs
-                    t1 = (s + 1) / segs
-                    base_sw = 0.18 + 0.2 * (z / h)
-                    sway0 = base_sw + (1.0 - base_sw) * t0
-                    sway1 = base_sw + (1.0 - base_sw) * t1
-                    rolls = p["rolls"]
-                    for roll in rolls:
-                        card(
-                            bm, uv, col, pts[s], pts[s + 1], width, roll,
-                            uvrect, sway0, sway1, mat_index, 0.0, h,
-                        )
+            ang = i * golden + rng.uniform(-0.12, 0.12)
+            direction = Vector((math.cos(ang), math.sin(ang), 0.0))
+            curl = Vector((-direction.y, direction.x, 0.0)) * rng.uniform(-0.22, 0.22)
+            length = rad * rng.uniform(0.78, 1.06)
+            pts = []
+            for s in range(segs + 1):
+                t = s / segs
+                droop = spec["droop"] * (t ** 1.45) * (0.4 + 0.6 * u) * length
+                lift = 0.06 * length * math.sin(math.pi * t)
+                pos = Vector((lean, 0.0, z)) + direction * (length * t) + curl * (length * t * t)
+                pos.z += lift - droop
+                pos.z = max(0.4, min(h, pos.z))
+                pts.append(pos)
+            for s in range(segs):
+                width = max(0.55, length * (0.52 if lod == 0 else 0.44) * (1.08 - 0.22 * s / max(1, segs)))
+                t0 = s / segs
+                t1 = (s + 1) / segs
+                base_sw = 0.16 + 0.22 * (z / h)
+                sway0 = base_sw + (1.0 - base_sw) * t0
+                sway1 = base_sw + (1.0 - base_sw) * t1
+                for roll in p["rolls"]:
+                    card(
+                        bm, uv, col, pts[s], pts[s + 1], width, roll,
+                        uvrect, sway0, sway1, mat_index, 0.0, h,
+                    )
+            if twigs and lod == 0 and i % 2 == 0:
+                src = pts[max(1, segs - 1)]
+                hang = src + direction * (length * 0.18) + curl * (length * 0.08)
+                hang.z -= length * (0.1 + 0.12 * min(1.2, spec["droop"]))
+                hang.z = max(0.35, min(h, hang.z))
+                card(
+                    bm, uv, col, src, hang, max(0.28, length * 0.12), p["rolls"][0] + 0.9,
+                    uvrect, 0.55, 1.0, mat_index, 0.0, h,
+                )
 
 
 def alder_crown(bm, uv, col, lod, uvrect, mat_index):
+    """Leaves hung along arching limbs, so the crown is a rounded tree and not a shell of cards."""
     h = 15.0
     rng = random.Random(40 + lod)
-    count = 150 if lod == 0 else 48
-    center = Vector((0.0, 0.0, 9.7))
-    radius = 5.3
-    golden = math.pi * (3.0 - math.sqrt(5.0))
-    for i in range(count):
-        t = (i + 0.5) / count
-        theta = math.acos(1.0 - 2.0 * t)
-        phi = golden * i
-        p = Vector((
-            math.sin(theta) * math.cos(phi),
-            math.sin(theta) * math.sin(phi),
-            math.cos(theta),
-        ))
-        if p.z < -0.25:
-            continue
-        pos = center + p * radius
-        pos.z = min(h, max(4.2, pos.z))
-        size = 2.15 if lod == 0 else 2.7
-        sway = 0.25 + 0.75 * ((pos.z - 4.2) / (h - 4.2))
-        # Face the card outward, then a second one crossed.
-        outward = Vector((p.x, p.y, 0.0))
-        if outward.length < 1e-4:
-            outward = Vector((1.0, 0.0, 0.0))
-        outward.normalize()
-        tangent = Vector((-outward.y, outward.x, 0.0))
-        jitter = rng.uniform(-0.25, 0.25)
-        a = pos - tangent * size * 0.5
-        b = pos + tangent * size * 0.5
-        card(bm, uv, col, a, b, size * 0.85, jitter, uvrect, sway * 0.65, 1.0, mat_index, 0.0, h, split=False)
-        card(bm, uv, col, a, b, size * 0.85, jitter + 1.15, uvrect, sway * 0.65, 1.0, mat_index, 0.0, h, split=False)
+    limbs = 10 if lod == 0 else 6
+    per = 22 if lod == 0 else 8
+    for i in range(limbs):
+        ang = i / limbs * math.tau + rng.uniform(-0.18, 0.18)
+        length = rng.uniform(4.4, 5.5)
+        side = rng.uniform(-0.7, 0.7)
+        for k in range(per):
+            t = (k + 1) / per
+            radial = length * math.sin(t * math.pi * 0.48)
+            z = 5.2 + 8.2 * (t ** 0.62) - 2.1 * (t ** 2)
+            z = min(h - 0.15, max(4.3, z))
+            yaw = ang + side * t
+            pos = Vector((math.cos(yaw) * radial, math.sin(yaw) * radial, z))
+            size = (2.05 if lod == 0 else 2.45) * (0.72 + 0.4 * t)
+            sway = 0.28 + 0.72 * t
+            tangent = Vector((math.cos(yaw), math.sin(yaw), -0.42)).normalized()
+            a = pos - tangent * size * 0.45
+            b = pos + tangent * size * 0.5
+            a.z = min(h, max(4.2, a.z))
+            b.z = min(h, max(4.2, b.z))
+            jitter = rng.uniform(-0.3, 0.3)
+            card(bm, uv, col, a, b, size * 0.72, jitter, uvrect, sway * 0.6, 1.0, mat_index, 0.0, h, split=False)
+            card(bm, uv, col, a, b, size * 0.72, jitter + 1.15, uvrect, sway * 0.6, 1.0, mat_index, 0.0, h, split=False)
 
 
 def snag_stubs(bm, uv, col, lod, mat_index):
@@ -847,17 +852,17 @@ UV = {
 }
 
 CONIFERS = {
-    "Fir": dict(height=30.0, base_r=0.62, top_r=0.05, crown0=0.16, crown_r=6.4, taper=0.78, droop=0.22, lean=0.0, seed=11,
-                lod0=dict(sides=6, tsegs=8, whorls=12, arms=8, segs=2, rolls=(0.2, 1.35), inner=0.48),
-                lod1=dict(sides=5, tsegs=4, whorls=6, arms=6, segs=1, rolls=(0.3, 1.4), inner=0.0),
+    "Fir": dict(height=30.0, base_r=0.62, top_r=0.05, crown0=0.16, crown_r=6.4, taper=0.78, droop=0.38, lean=0.0, seed=11,
+                lod0=dict(sides=6, tsegs=8, count=96, segs=2, rolls=(0.2, 1.35), fill=24),
+                lod1=dict(sides=5, tsegs=4, count=28, segs=2, rolls=(0.3, 1.45), fill=0),
                 impostor_w=13.0),
     "Cedar": dict(height=25.0, base_r=0.9, top_r=0.09, crown0=0.10, crown_r=8.0, taper=0.48, droop=1.05, lean=0.0, seed=23,
-                  lod0=dict(sides=6, tsegs=8, whorls=11, arms=8, segs=3, rolls=(0.15, 1.2), inner=0.55),
-                  lod1=dict(sides=5, tsegs=4, whorls=6, arms=5, segs=2, rolls=(0.2, 1.3), inner=0.0),
+                  lod0=dict(sides=6, tsegs=8, count=88, segs=2, rolls=(0.15, 1.2), fill=20),
+                  lod1=dict(sides=5, tsegs=4, count=26, segs=2, rolls=(0.25, 1.4), fill=0),
                   impostor_w=16.0),
     "Hemlock": dict(height=22.0, base_r=0.45, top_r=0.035, crown0=0.20, crown_r=5.4, taper=0.85, droop=0.55, lean=2.8, seed=37,
-                    lod0=dict(sides=6, tsegs=9, whorls=12, arms=7, segs=2, rolls=(0.25, 1.3), inner=0.5),
-                    lod1=dict(sides=5, tsegs=4, whorls=6, arms=5, segs=1, rolls=(0.3, 1.4), inner=0.0),
+                    lod0=dict(sides=6, tsegs=9, count=92, segs=2, rolls=(0.25, 1.3), fill=22),
+                    lod1=dict(sides=5, tsegs=4, count=26, segs=2, rolls=(0.3, 1.45), fill=0),
                     impostor_w=10.5),
 }
 

@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
 import { setSurfaceQuality } from "./surfaces.js"
-import { TOWNS, EDGES, REGION_KEY, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
+import { TOWNS, EDGES, REGION_KEY, STATION, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS, TRUCKS, PAINTS, truckSpec } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
@@ -321,6 +321,7 @@ addEventListener("keydown", (e) => {
   if (e.repeat) return
   keys.add(e.code)
   if (state.mode === "title") return
+  if (state.mode === "fuel") { if (e.code === "Escape") closePump(); return }
   if (state.mode === "garage") { if (e.code === "Escape" || hit("garage", e.code)) $("garage").querySelector('[data-act="close"]')?.click(); return }
   if (state.mode === "jobs") {
     if (/^Digit[1-4]$/.test(e.code)) acceptJob(state.offers[+e.code.slice(5) - 1])
@@ -397,7 +398,13 @@ function context() {
   if (!t) return c
   c.inYard = inRect(t.yard, truck.x, truck.z, 2)
   c.atHome = c.inYard && ti === (state.home ?? 0)
-  c.atPump = inRect(t.fuel, truck.x, truck.z, 1)
+  c.atStation = inRect(t.fuel, truck.x, truck.z, 1)
+  if (c.atStation) {
+    // Next to a pump: in a lane beside one of the islands, under the canopy.
+    const F = t.fuel, dx = truck.x - F.cx, dz = truck.z - F.cz, lx = dx * F.ux + dz * F.uz, lz = -dx * F.uz + dz * F.ux
+    c.atPump = Math.abs(lx) < 8 && STATION.islands.some((iz) => Math.abs(lz - iz) > 0.9 && Math.abs(lz - iz) < 3.9)
+    c.pumpNo = 1 + STATION.islands.findIndex((iz) => Math.abs(lz - iz) < 3.9) * 2 + (lx > 0 ? 1 : 0)
+  }
   if (state.job && ti === state.job.to && truck.trailer) {
     c.atDest = true
     const h = hitchOf(truck), gx = Math.sin(truck.trailer.heading), gz = Math.cos(truck.trailer.heading)
@@ -408,6 +415,7 @@ function context() {
 }
 function act(key) {
   const c = context()
+  if (key === "F" && c.atStation && !c.atPump) return hud.toast("Pull up beside a pump", 1500)
   const relevant = key === "E" ? c.canDeliver || c.inYard || c.atDest : key === "F" ? c.atPump : c.inYard
   if (!relevant) return
   if (!c.slow) return hud.toast("Stop the truck first", 1500)
@@ -415,11 +423,8 @@ function act(key) {
   if (key === "E" && c.inYard && !state.job) return openJobs(c.ti)
   if (key === "E" && c.atDest) return hud.toast("Park the whole trailer inside the green bay", 2200)
   if (key === "F" && c.atPump) {
-    const litres = TANK - truck.fuel, cost = litres * FUEL_PRICE
-    if (litres < 1) return hud.toast("The tank is full", 1500)
-    truck.fuel = TANK; state.money -= cost; state.lowFuelWarned = false; save()
-    audio.chime([700, 700], 0.15)
-    return hud.toast(`Filled up ${Math.round(litres / 3.785)} gal for ${money(cost)}`)
+    if (TANK - truck.fuel < 1) return hud.toast("The tank is full", 1500)
+    return openPump(c.pumpNo)
   }
   if (key === "R" && c.inYard && truck.damage >= 1) {
     const cost = Math.round(truck.damage) * REPAIR_PRICE
@@ -436,10 +441,65 @@ function prompts(c) {
   else if (c.atDest && c.inYard) p.push("Park the trailer in the green bay")
   else if (c.inYard && !state.job) p.push(k("board", "Freight board"))
   if (c.atHome) p.push(k("garage", "Your garage"))
-  if (c.atPump && truck.fuel < TANK - 1) p.push(k("fuel", `Fill up (${money((TANK - truck.fuel) * FUEL_PRICE)})`))
+  if (c.atPump && truck.fuel < TANK - 1) p.push(k("fuel", `Pump ${c.pumpNo} · fill up`))
+  else if (c.atStation && truck.fuel < TANK - 1) p.push("Pull up beside a pump")
   if (c.inYard && truck.damage >= 1) p.push(k("repair", `Repair (${money(Math.round(truck.damage) * REPAIR_PRICE)})`))
   if (!c.slow && p.length) p.push("<span class='dim'>stop to use</span>")
   return p.join("<span class='sep'></span>")
+}
+
+// --- Fuel pump ------------------------------------------------------------------------------------
+// Stop at a pump, press F: the pump screen. Start pumping, stop when you like (or when the tank is full
+// or your money runs out), then pay at the pump by card or inside.
+const GAL = 3.785, PRICE_GAL = FUEL_PRICE * GAL
+let pump = null
+function openPump(no) {
+  state.mode = "fuel"; keys.clear()
+  pump = { no, gal: 0, running: false, paid: false, timer: 0, startFuel: truck.fuel }
+  $("fuelUI").hidden = false
+  renderPump()
+}
+function renderPump() {
+  const p = pump, tankGal = TANK / GAL, nowGal = truck.fuel / GAL, cost = p.gal * PRICE_GAL
+  const full = truck.fuel >= TANK - 0.5, broke = state.money - cost < PRICE_GAL * 0.5
+  $("fuelUI").innerHTML = `<div class="card pump-card">
+    <div class="pump-head"><b>Pump ${p.no}</b><span>Diesel · $${PRICE_GAL.toFixed(2)}/gal</span></div>
+    <div class="pump-lcd"><div><small>Gallons</small><b>${p.gal.toFixed(3)}</b></div><div><small>Sale</small><b>$${cost.toFixed(2)}</b></div></div>
+    <div class="pump-tank"><i style="width:${(nowGal / tankGal) * 100}%"></i><span>Tank ${nowGal.toFixed(0)} of ${tankGal.toFixed(0)} gal</span></div>
+    ${p.paid ? `<p class="pump-msg">Paid $${cost.toFixed(2)}. Thank you, drive safe!</p><div class="buttons"><button class="primary" data-pump="close">Drive on</button></div>`
+      : p.running ? `<p class="pump-msg">Pumping… ${full ? "tank full" : ""}</p><div class="buttons"><button data-pump="stop" class="primary">Stop pumping</button></div>`
+      : p.gal > 0 ? `<p class="pump-msg">${full ? "The tank is full." : broke ? "That's all your money covers." : "Pump stopped."} Pay ${"$" + cost.toFixed(2)}:</p>
+        <div class="buttons"><button class="primary" data-pump="card">Pay at the pump (card)</button><button data-pump="inside">Pay inside</button>${full || broke ? "" : `<button data-pump="start">Pump more</button>`}</div>`
+      : `<p class="pump-msg">Lift the nozzle and start pumping. Balance: ${money(state.money)}.</p>
+        <div class="buttons"><button class="primary" data-pump="start">Start pumping</button><button data-pump="close">Cancel</button></div>`}
+  </div>`
+}
+function pumpTick() {
+  const p = pump; if (!p || !p.running) return
+  const step = Math.min(1.1, (TANK - truck.fuel) / GAL, (state.money - p.gal * PRICE_GAL) / PRICE_GAL)   // ~22 gal a second
+  if (step <= 0.001) { p.running = false; clearInterval(p.timer); audio.chime([660, 880], 0.12); return renderPump() }
+  p.gal += step; truck.fuel = Math.min(TANK, truck.fuel + step * GAL)
+  renderPump()
+}
+$("fuelUI").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pump]"); if (!b || !pump) return
+  const a = b.dataset.pump, p = pump
+  if (a === "start") { p.running = true; clearInterval(p.timer); p.timer = setInterval(pumpTick, 50) }
+  if (a === "stop") { p.running = false; clearInterval(p.timer) }
+  if (a === "card" || a === "inside") {
+    const cost = Math.round(p.gal * PRICE_GAL * 100) / 100
+    state.money -= cost; state.lowFuelWarned = false; p.paid = true; save()
+    audio.chime([700, 700], 0.15)
+    if (a === "inside") hud.toast("Paid at the counter inside", 1800)
+  }
+  if (a === "close") { closePump(); return }
+  renderPump()
+})
+function closePump() {
+  if (!pump) return
+  clearInterval(pump.timer)
+  if (pump.gal > 0 && !pump.paid) return renderPump()   // pay first
+  pump = null; $("fuelUI").hidden = true; state.mode = "drive"; keys.clear()
 }
 
 // --- Menus --------------------------------------------------------------------------------

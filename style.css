@@ -193,3 +193,19 @@ button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.3
 .gmsg { margin: 12px 0 0; color: rgba(255,255,255,0.7); font-size: 13px; }
 .paints.small { gap: 5px; flex-wrap: wrap; }
 .gspace .paints.small button { width: 20px; height: 20px; padding: 0; flex: 0 0 20px; }
+
+/* Fuel pump screen */
+.pump-overlay { background: radial-gradient(ellipse at center, rgba(8,12,16,0.15), rgba(8,12,16,0.55)); z-index: 24; }
+.pump-card { width: min(380px, 92vw); padding: 22px 24px 18px; background: linear-gradient(#f3f2ee, #dcdad3); color: #1a1d20; border: 3px solid #1d5c8f; }
+.pump-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 4px solid #1d5c8f; padding-bottom: 8px; }
+.pump-head b { font-size: 22px; color: #1d5c8f; }
+.pump-lcd { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 10px; padding: 12px; border-radius: 8px; background: #0e1316; }
+.pump-lcd small { display: block; color: #7a8a80; font-size: 11px; text-transform: uppercase; }
+.pump-lcd b { font: 700 28px/1.1 ui-monospace, Menlo, monospace; color: #7dff9a; }
+.pump-tank { position: relative; height: 22px; border-radius: 6px; background: #b9b6ad; overflow: hidden; }
+.pump-tank i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #e0a419, #f2c21b); }
+.pump-tank span { position: relative; display: block; text-align: center; font-size: 12px; line-height: 22px; font-weight: 700; }
+.pump-msg { margin: 12px 0 8px; font-size: 14px; }
+.pump-card .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.pump-card button { color: #1a1d20; background: #fff; border: 1px solid #9a978f; }
+.pump-card button.primary { color: #fff; background: #1d5c8f; border-color: #1d5c8f; }

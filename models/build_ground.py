@@ -227,53 +227,106 @@ def card(bm, uv, col, p0, p1, width, rect, sway0, sway1):
     add_quad(bm, uv, col, [b, a, d, c], uvs, sw)
 
 
+def ribbon(bm, uv, col, p0, p1, width, rect, sway0, sway1, roll=0.0):
+    """A bent spray. One surface; the game draws both sides."""
+    axis = p1 - p0
+    if axis.length < 1e-4:
+        return
+    axis_n = axis.normalized()
+    helper = Vector((0, 0, 1)) if abs(axis_n.z) < 0.85 else Vector((1, 0, 0))
+    side = axis_n.cross(helper).normalized()
+    up = axis_n.cross(side).normalized()
+    side = (side * math.cos(roll) + up * math.sin(roll)).normalized()
+    normal = axis_n.cross(side).normalized()
+    half = width * 0.5
+    bend = half * 0.6
+    a = p0 - side * half
+    b = p1 - side * half * 0.7
+    c = p1 + side * half * 0.7
+    d = p0 + side * half
+    m0 = p0 + normal * bend
+    m1 = p1 + normal * bend
+    left = [uv_of(rect, 0, 0), uv_of(rect, 1, 0), uv_of(rect, 1, 0.5), uv_of(rect, 0, 0.5)]
+    right = [uv_of(rect, 0, 0.5), uv_of(rect, 1, 0.5), uv_of(rect, 1, 1), uv_of(rect, 0, 1)]
+    add_quad(bm, uv, col, [a, b, m1, m0], left, [sway0, sway1, sway1, sway0])
+    add_quad(bm, uv, col, [m0, m1, c, d], right, [sway0, sway1, sway1, sway0])
+
+
 def fern(mat):
+    """Arching fronds. Each one is a pair of crossed ribbons, so it keeps its shape edge-on."""
     bm, uv, col = new_sheet()
-    for i in range(9):
-        yaw = math.tau * i / 9 + (0.2 if i % 2 else 0)
-        length = 0.72 if i % 2 == 0 else 0.55
-        pitch = 0.55 if i % 2 == 0 else 0.85
+    for i in range(7):
+        yaw = math.tau * i / 7 + (0.18 if i % 2 else -0.05)
+        length = 0.82 if i % 2 == 0 else 0.6
         steps = 4
-        width = 0.16
         pts = []
         for s in range(steps + 1):
             t = s / steps
             radial = length * t
-            z = math.sin(pitch) * length * (t ** 0.85) * 0.55 + 0.02
-            # Arch: rise then droop at the tip.
-            z += 0.18 * math.sin(math.pi * t)
-            x = math.cos(yaw) * radial * math.cos(pitch * 0.4)
-            y = math.sin(yaw) * radial * math.cos(pitch * 0.4)
-            pts.append(Vector((x, y, z)))
+            z = 0.03 + 0.26 * math.sin(math.pi * t * 0.92) + 0.04 * t
+            pts.append(Vector((math.cos(yaw) * radial, math.sin(yaw) * radial, z)))
         for s in range(steps):
-            card(bm, uv, col, pts[s], pts[s + 1], width * (1.05 - 0.35 * s / steps), FERN, s / steps, (s + 1) / steps)
+            width = 0.2 * (1.05 - 0.28 * s / steps)
+            ribbon(bm, uv, col, pts[s], pts[s + 1], width, FERN, s / steps, (s + 1) / steps, 0.15)
+            ribbon(bm, uv, col, pts[s], pts[s + 1], width * 0.85, FERN, s / steps, (s + 1) / steps, 1.15)
     return finish("Fern", bm, mat, 300)
 
 
 def salal(mat):
+    """Oval leaves lying over a low mound, overlapping, not spokes from the centre."""
     bm, uv, col = new_sheet()
-    rng = random.Random(4)
-    for i in range(8):
-        yaw = math.tau * i / 8
-        length = rng.uniform(0.28, 0.48)
-        z = rng.uniform(0.12, 0.32)
-        tip = Vector((math.cos(yaw) * length, math.sin(yaw) * length, z))
-        base = Vector((math.cos(yaw) * 0.04, math.sin(yaw) * 0.04, 0.04))
-        card(bm, uv, col, base, tip, rng.uniform(0.16, 0.26), SALAL, 0.05, 0.85)
+    golden = math.pi * (3.0 - math.sqrt(5.0))
+    for i in range(52):
+        yaw = i * golden
+        radial = 0.02 + 0.24 * ((i * 0.31) % 1.0)
+        z = 0.1 + 0.26 * (1.0 - radial / 0.28) ** 1.3
+        center = Vector((math.cos(yaw) * radial, math.sin(yaw) * radial, z))
+        leaf = yaw + 0.5
+        direction = Vector((math.cos(leaf) * 0.07, math.sin(leaf) * 0.07, 0.03))
+        ribbon(bm, uv, col, center - direction, center + direction, 0.09, SALAL, 0.15, 0.75, 0.35)
     return finish("Salal", bm, mat, 300)
 
 
+def blade(bm, uv, col, base, mid, tip, width, sway_tip):
+    """One curved blade, two quads sharing the middle so it stays in one piece."""
+    def side_of(p, nxt):
+        axis = nxt - p
+        side = axis.cross(Vector((0.0, 0.0, 1.0)))
+        if side.length < 1e-5:
+            side = Vector((1.0, 0.0, 0.0))
+        return side.normalized()
+
+    s0 = side_of(base, mid)
+    s1 = side_of(mid, tip)
+
+    def quad(p0, p1, w0, w1, side0, side1, v0, v1, sw0, sw1):
+        add_quad(
+            bm, uv, col,
+            [p0 - side0 * w0, p0 + side0 * w0, p1 + side1 * w1, p1 - side1 * w1],
+            [uv_of(GRASS, 0, v0), uv_of(GRASS, 1, v0), uv_of(GRASS, 1, v1), uv_of(GRASS, 0, v1)],
+            [sw0, sw0, sw1, sw1],
+        )
+
+    quad(base, mid, width, width * 0.62, s0, s1, 0.0, 0.55, 0.0, sway_tip * 0.45)
+    quad(mid, tip, width * 0.62, width * 0.16, s1, s1, 0.55, 1.0, sway_tip * 0.45, sway_tip)
+
+
 def grass(name, mat, seed, tall):
+    """A tuft of thin curved blades, thickest in the middle."""
     bm, uv, col = new_sheet()
     rng = random.Random(seed)
-    count = 10
+    count = 32 if tall > 0.4 else 40
     for i in range(count):
         yaw = rng.uniform(0, math.tau)
-        length = tall * rng.uniform(0.75, 1.05)
-        lean = rng.uniform(0.15, 0.45)
-        base = Vector((rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08), 0.0))
+        rad = (rng.random() ** 0.7) * 0.07
+        base = Vector((math.cos(yaw) * rad, math.sin(yaw) * rad, 0.0))
+        length = tall * rng.uniform(0.55, 1.05)
+        if rad < 0.025:
+            length *= 1.1
+        lean = (0.05 + rad * 2.2) * rng.uniform(0.6, 1.2)
+        mid = base + Vector((math.cos(yaw) * lean * 0.4, math.sin(yaw) * lean * 0.4, length * 0.62))
         tip = base + Vector((math.cos(yaw) * lean, math.sin(yaw) * lean, length))
-        card(bm, uv, col, base, tip, rng.uniform(0.10, 0.18), GRASS, 0.0, 1.0)
+        blade(bm, uv, col, base, mid, tip, rng.uniform(0.012, 0.022), 1.0)
     return finish(name, bm, mat, 300)
 
 
@@ -471,7 +524,7 @@ def render_views():
     scene.camera = cam
     shots = [
         ("groundcover", (10, -12, 4.5), (10, 0, 0.5)),
-        ("groundcover-plants", (1.6, -2.2, 0.85), (1.5, 0.1, 0.28)),
+        ("groundcover-plants", (2.3, -3.4, 1.15), (2.2, 0.15, 0.22)),
     ]
     for label, pos, target in shots:
         cam.location = Vector(pos)
