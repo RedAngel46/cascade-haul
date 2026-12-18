@@ -120,7 +120,7 @@ const stars = (() => {
 setSurfaceQuality(SOFTWARE)
 const world = buildWorld(scene, { software: SOFTWARE })
 if (SOFTWARE) { world.water.reflectEvery = 8; sun.shadow.mapSize.set(2048, 2048) }
-const traffic = createTraffic(scene)
+const traffic = createTraffic(scene, 28)
 const audio = createAudio()
 const hud = createHud(world)
 

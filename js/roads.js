@@ -6,6 +6,9 @@ import * as THREE from "three"
 import { surfaceMaterial, tex, addGrime } from "./surfaces.js"
 
 export const LANE_W = 3.75          // one traffic lane
+export const LANES = 2              // lanes each way
+export const EDGE_W = LANE_W * LANES // centre line to the white edge line
+export const ROAD_HALF = EDGE_W + 2.5 // plus a paved shoulder
 export const RING_IN = 17.6, RING_OUT = 30, APRON_IN = 13.2, WALK = 33
 const PAINT = /* glsl */ `
   #define BAND( v, a, b, w ) ( smoothstep( (a) - (w), (a) + (w), v ) - smoothstep( (b) - (w), (b) + (w), v ) )
@@ -34,12 +37,14 @@ export function roadMaterial() {
         float near = 1.0 - smoothstep( 31.0, 64.0, hd );
         // Lines: white edges (flaring out by the roundabout), yellow centre: dashed where you
         // may pass, double where you may not, opening into a painted island at the roundabout.
-        float edgeAt = ${LANE_W.toFixed(2)} + near * 0.7;
+        float edgeAt = ${EDGE_W.toFixed(2)} + near * 0.7;
         float white = BAND( ax, edgeAt, edgeAt + 0.15, fx );
         // The island has a rounded nose a couple of metres short of the circle.
         float ih = max( 0.18, 1.3 * near * sqrt( clamp( ( hd - 31.9 ) / 1.4, 0.0, 1.0 ) ) );
         float dash = BAND( fract( rs / 12.0 ), 0.0, 0.25, fs / 12.0 );
-        float centre = mix( BAND( ax, -1.0, 0.065, fx ) * dash, BAND( ax, ih - 0.12, ih, fx ), max( vLane.z, step( 0.001, near ) ) ) * step( 31.9, hd );
+        // Four-lane highway: always a double yellow centre line, dashed white between the two lanes each way.
+        float centre = mix( BAND( ax, 0.1, 0.22, fx ), BAND( ax, ih - 0.12, ih, fx ), step( 0.001, near ) ) * step( 31.9, hd );
+        float laneLine = BAND( ax, ${LANE_W.toFixed(2)} + 0.1 * near - 0.06, ${LANE_W.toFixed(2)} + 0.1 * near + 0.06, fx ) * mix( dash, 1.0, near ) * step( 31.9, hd );
         float inside = step( 0.32, ih ) * ( 1.0 - smoothstep( ih - 0.16 - fx, ih - 0.16 + fx, ax ) );
         float hatch = inside * BAND( fract( ( rs * sign( vLane.w ) + ax ) / 1.6 ), 0.0, 0.22, fs / 1.6 + fx );
         // Yield teeth across the lane that enters the roundabout.
@@ -47,20 +52,21 @@ export function roadMaterial() {
         float teeth = entering * step( 0.0, tv ) * step( tv, 1.0 ) * step( ih + 0.15, ax ) * step( ax, edgeAt - 0.1 )
           * ( 1.0 - smoothstep( 0.3 * tv - fx, 0.3 * tv + fx, abs( tu - 0.32 ) ) );
         float yel = max( centre, hatch );
-        float wht = max( white, teeth );
+        float wht = max( max( white, teeth ), laneLine );
         float paint = clamp( max( yel, wht ), 0.0, 1.0 ) * paintWear( vec2( rs * 0.35, rx * 2.0 ) );
         // Tyre tracks: darker, smoother bands where the wheels run in each lane.
-        float lc = 1.9 + near * 0.5;
-        float tracks = exp( -pow( ax - ( lc - 0.95 ), 2.0 ) / 0.1 ) + exp( -pow( ax - ( lc + 0.95 ), 2.0 ) / 0.1 );
+        float lc = 1.9 + near * 0.5, lo = lc + ${LANE_W.toFixed(2)};
+        float tracks = exp( -pow( ax - ( lc - 0.95 ), 2.0 ) / 0.1 ) + exp( -pow( ax - ( lc + 0.95 ), 2.0 ) / 0.1 )
+          + 1.3 * ( exp( -pow( ax - ( lo - 0.95 ), 2.0 ) / 0.1 ) + exp( -pow( ax - ( lo + 0.95 ), 2.0 ) / 0.1 ) );
         tracks *= 0.7 + 0.3 * surfNoise( vec2( rs * 0.08, rx ) );
         diffuseColor.rgb *= 1.0 - 0.11 * tracks;
         // Wear: an oil-stained stripe down the middle of each lane, darker patched rectangles,
         // tar-sealed cracks, and dust blown onto the edges.
-        float oil = exp( -pow( ax - lc, 2.0 ) / 0.12 ) * ( 0.55 + 0.45 * surfNoise( vec2( rs * 0.05, rx * 0.3 ) ) );
+        float oil = ( exp( -pow( ax - lc, 2.0 ) / 0.12 ) + 1.2 * exp( -pow( ax - lo, 2.0 ) / 0.12 ) ) * ( 0.55 + 0.45 * surfNoise( vec2( rs * 0.05, rx * 0.3 ) ) );
         float cell = floor( rs / 23.0 ), side = sign( rx + 1e-4 );
         float pr = fract( sin( cell * 12.9898 + side * 78.233 ) * 43758.5453 );
         float pu = fract( rs / 23.0 ), plen = 0.25 + 0.4 * fract( pr * 7.31 );
-        float patchA = step( 0.72, pr ) * step( 0.06, ax ) * step( ax, ${LANE_W.toFixed(2)} - 0.1 )
+        float patchA = step( 0.72, pr ) * step( 0.06, ax ) * step( ax, ${EDGE_W.toFixed(2)} - 0.1 )
           * smoothstep( 0.1, 0.1 + fs / 23.0, pu ) * ( 1.0 - smoothstep( 0.1 + plen, 0.1 + plen + fs / 23.0, pu ) );
         float sn = surfNoise( vec2( rs * 0.11, rx * 0.55 ) ) + 0.5 * surfNoise( vec2( rs * 0.31, rx * 1.4 ) );
         float tw = fwidth( sn );
@@ -74,7 +80,7 @@ export function roadMaterial() {
         diffuseColor.rgb *= 1.0 + 0.07 * shoulder;
         float rumble = BAND( ax, edgeAt + 0.35, edgeAt + 0.75, fx ) * smoothstep( 0.45, 0.55, fract( rs / 0.33 ) ) * ( 1.0 - near );
         diffuseColor.rgb *= 1.0 - 0.28 * rumble;
-        diffuseColor.rgb *= mix( 1.0, 0.82, smoothstep( 5.55, 6.0, ax ) );
+        diffuseColor.rgb *= mix( 1.0, 0.82, smoothstep( ${(ROAD_HALF - 0.45).toFixed(2)}, ${ROAD_HALF.toFixed(2)}, ax ) );
         diffuseColor.rgb = mix( diffuseColor.rgb, wht > yel ? paintWhite : paintYellow, paint );`,
       afterRoughness: "roughnessFactor = mix( roughnessFactor, 0.6, paint ) * ( 1.0 - 0.16 * tracks ) * ( 1.0 - 0.08 * tar - 0.08 * oil - 0.06 * patchA );",
       afterNormal: "normal = normalize( mix( normal, nonPerturbedNormal, paint * 0.75 + rumble * 0.2 ) );",
@@ -160,7 +166,7 @@ function finish(P, I, attrs = {}) {
 // --- Guardrails -------------------------------------------------------------------------------
 
 /** Steel W-beam guardrail along every stretch where the ground falls away or water is close. */
-export function guardrails(EDGES, groundAt, water, hubR, offset = 7.5, lift = 0.24) {
+export function guardrails(EDGES, groundAt, water, hubR, offset = ROAD_HALF + 1.5, lift = 0.24) {
   const runs = []
   EDGES.forEach((E) => {
     const n = E.pts.length
@@ -172,7 +178,7 @@ export function guardrails(EDGES, groundAt, water, hubR, offset = 7.5, lift = 0.
         const p = E.pts[i], q = E.pts[Math.min(i + 1, n - 1)], o = E.pts[Math.max(i - 1, 0)]
         const tx = q.x - o.x, tz = q.z - o.z, tl = Math.hypot(tx, tz), nx = (tz / tl) * side, nz = (-tx / tl) * side
         let low = 0, wet = false
-        for (const d of [10, 14, 20]) {
+        for (const d of [offset + 2.5, offset + 6.5, offset + 12.5]) {
           const g = groundAt(p.x + nx * d, p.z + nz * d)
           low = Math.max(low, p.y - g - d * 0.12)
           if (g < water + 0.5) wet = true
@@ -372,7 +378,8 @@ function discMaterial(t, mouthP, mouthW) {
         // Paint on the circulating lane: outer edge line, broken at every opening.
         float edge = BAND( r, ${RING_OUT.toFixed(1)} - 0.62, ${RING_OUT.toFixed(1)} - 0.47, fr ) * step( 5.7, lat );
         float inner = BAND( r, ${RING_IN.toFixed(2)} + 0.25, ${RING_IN.toFixed(2)} + 0.4, fr );
-        float paint = max( edge, inner ) * ring * paintWear( vec2( ang * 0.35, r * 2.0 ) );
+        float midLine = BAND( r, 23.7, 23.85, fr ) * BAND( fract( ang / 9.0 ), 0.0, 0.33, fr / 9.0 );
+        float paint = max( max( edge, inner ), midLine ) * ring * paintWear( vec2( ang * 0.35, r * 2.0 ) );
         float tracks = exp( -pow( r - 22.5, 2.0 ) / 0.5 ) + exp( -pow( r - 24.4, 2.0 ) / 0.5 );
         diffuseColor.rgb *= 1.0 - 0.1 * tracks * ring;
         diffuseColor.rgb = mix( diffuseColor.rgb, paintWhite, paint );

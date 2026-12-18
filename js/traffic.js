@@ -2,7 +2,9 @@
 import * as THREE from "three"
 import { EDGES, TOWNS, HUB_R, edgePoint, rng, lerp, clamp, smooth } from "./world.js"
 import { LIGHT_MATS } from "./truck.js"
+import { LANE_W } from "./roads.js"
 
+// Each car keeps to one of the two lanes its way: most in the right lane, faster ones on the left.
 const LANE = 1.9
 const COLORS = ["#c9ccd1", "#2d4f7c", "#7d1f1f", "#1f1f22", "#e8e6e0", "#456b4a", "#b5882f", "#5b6770", "#8a4b2a"]
 
@@ -33,7 +35,7 @@ export function createTraffic(scene, count = 18) {
     const kind = r() < 0.2 ? "pickup" : r() < 0.15 ? "van" : "car"
     const view = carView(COLORS[Math.floor(r() * COLORS.length)], kind)
     scene.add(view.group)
-    cars.push({ e, dir: r() < 0.5 ? 1 : -1, s: HUB_R + 60 + r() * (E.len - 2 * HUB_R - 120), v: 15, vmax: 17 + r() * 6, hub: null, hold: 0, x: 0, z: 0, y: 0, heading: 0, view, half: view.long / 2 })
+    cars.push({ e, dir: r() < 0.5 ? 1 : -1, s: HUB_R + 60 + r() * (E.len - 2 * HUB_R - 120), v: 15, vmax: 17 + r() * 6, ln: 0, hub: null, hold: 0, x: 0, z: 0, y: 0, heading: 0, view, half: view.long / 2 })
   }
 
   function enterHub(c) {
@@ -42,7 +44,7 @@ export function createTraffic(scene, count = 18) {
     const next = options.length ? options[Math.floor(r() * options.length)] : t.roads[0]
     const dir = next.atStart ? 1 : -1, s = next.atStart ? HUB_R - 2 : EDGES[next.e].len - HUB_R + 2
     const p = edgePoint(next.e, s)
-    const hd = Math.min(s, EDGES[next.e].len - s), lane = LANE + 0.5 * (1 - smooth((hd - 31) / 33))
+    const hd = Math.min(s, EDGES[next.e].len - s), lane = LANE + c.ln + 0.5 * (1 - smooth((hd - 31) / 33))
     const ex = p.x - p.tz * dir * lane, ez = p.z + p.tx * dir * lane
     const a0 = Math.atan2(c.z - t.z, c.x - t.x), a1 = Math.atan2(ez - t.z, ex - t.x)
     let span = a0 - a1
@@ -60,10 +62,12 @@ export function createTraffic(scene, count = 18) {
     if (c.hub) return
     const p = edgePoint(c.e, c.s)
     // Lanes part a little around the painted island before each roundabout.
-    const hd = Math.min(c.s, EDGES[c.e].len - c.s), lane = LANE + 0.5 * (1 - smooth((hd - 31) / 33))
+    const hd = Math.min(c.s, EDGES[c.e].len - c.s), lane = LANE + c.ln + 0.5 * (1 - smooth((hd - 31) / 33))
     c.x = p.x - p.tz * c.dir * lane; c.z = p.z + p.tx * c.dir * lane; c.y = p.y + 0.3
     c.heading = Math.atan2(p.tx * c.dir, p.tz * c.dir)
   }
+  // Slow cars keep right; quicker ones take the left lane.
+  cars.forEach((c) => { c.ln = c.vmax < 20.5 ? LANE_W : r() < 0.5 ? 0 : LANE_W })
   cars.forEach(place)
 
   /** Is anything (other cars, the truck hull) in this car's lane just ahead? */

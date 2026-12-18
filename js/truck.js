@@ -8,7 +8,7 @@ export const HITCH = 0.35    // fifth wheel ahead of the drive axles
 export const LT = 11.65      // kingpin to the middle of the trailer axles
 export const TANK = 400      // litres
 const GEAR_TOP = [3.2, 4.6, 6.2, 8, 10.2, 12.6, 15.2, 18, 21, 24, 27, 30.5]
-const VMAX = 29.2            // speed limiter, about 105 km/h
+const VMAX = 31.3            // speed limiter, about 113 km/h (70 mph)
 
 export const CARGO = [
   { name: "Lumber", trailer: "flatbed", load: "lumber", rate: 1.0, mass: 0.75 },
@@ -67,23 +67,23 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 export function stepTruck(t, input, dt, blockedAt) {
   const WB = t.wb || 6.2
   const v = t.speed, av = Math.abs(v)
-  const mass = t.trailer ? 1 + t.trailer.cargo.mass : 1
+  const mass = t.trailer ? 1 + 0.6 * t.trailer.cargo.mass : 1
 
   // Steering like a real wheel: holding a key turns the wheel gradually (about 1.2 s to full lock),
-  // releasing lets it unwind. Lock is limited so the turn never asks for more than ~3.2 m/s² of
+  // releasing lets it unwind. Lock is limited so the turn never asks for more than ~1.9 m/s² of
   // sideways grip, which is what keeps a 40-tonne rig from swerving lane to lane at highway speed.
   t.wheel ??= 0
-  const wheelRate = input.steer === 0 ? 1.6 : Math.sign(input.steer) !== Math.sign(t.wheel) && t.wheel !== 0 ? 2.2 : 0.85
+  const wheelRate = input.steer === 0 ? 1.4 : Math.sign(input.steer) !== Math.sign(t.wheel) && t.wheel !== 0 ? 1.8 : 0.55 + 0.35 * Math.max(0, 1 - Math.abs(v) / 8)
   t.wheel += clamp(input.steer - t.wheel, -wheelRate * dt, wheelRate * dt)
-  const maxSteer = Math.min(0.62, Math.atan((3.2 * WB) / Math.max(1, v * v)))
-  t.steer += clamp(t.wheel * maxSteer - t.steer, -1.2 * dt, 1.2 * dt)
+  const maxSteer = Math.min(0.62, Math.atan((1.9 * WB) / Math.max(1, v * v)))
+  t.steer += clamp(t.wheel * maxSteer - t.steer, -0.7 * dt, 0.7 * dt)
 
   // Pedals.
   let throttle = 0, brake = 0
   if (input.throttle > 0) { if (v < -0.3) brake = 1; else throttle = input.throttle }
   if (input.reverse > 0) { if (v > 0.3) brake = 1; else throttle = -input.reverse }
   if (t.fuel <= 0) throttle = 0
-  if (t.shift > 0) { t.shift -= dt; throttle *= 0.2 }
+  if (t.shift > 0) { t.shift -= dt; throttle *= 0.55 }
   t.throttle = throttle; t.brake = brake
 
   // Forces, as accelerations.
@@ -92,7 +92,7 @@ export function stepTruck(t, input, dt, blockedAt) {
   t.paved = front.paved || rear.paved
   const slope = (front.y - rear.y) / WB
   let accel = 0
-  if (throttle > 0) accel += throttle * 2.3 * Math.pow(Math.max(0, 1 - v / VMAX), 0.55) / mass
+  if (throttle > 0) accel += throttle * 3.1 * Math.pow(Math.max(0, 1 - v / VMAX), 0.35) / mass
   if (throttle < 0 && v > -4.5) accel += throttle * 1.3 / mass
   accel -= 9.81 * slope * 0.55
   let decel = 0.1 + 0.00042 * v * v + (throttle === 0 ? 0.3 : 0)
@@ -155,7 +155,7 @@ export function stepTruck(t, input, dt, blockedAt) {
   // Engine and automatic gearbox (for the gauges and the engine sound).
   if (nv >= -0.05) {
     const rpmFor = (g) => 650 + (Math.abs(nv) / GEAR_TOP[g - 1]) * 1450
-    if (rpmFor(t.gear) > 1780 && t.gear < 12) { t.gear++; t.shift = 0.35 }
+    if (rpmFor(t.gear) > 1780 && t.gear < 12) { t.gear++; t.shift = 0.22 }
     else if (t.gear > 1 && rpmFor(t.gear) < 1050) { t.gear--; t.shift = 0.2 }
   } else t.gear = 1
   let targetRpm = 650 + (av / GEAR_TOP[t.gear - 1]) * 1450
@@ -319,6 +319,7 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
     })
     g.add(gltf.scene)
     const interior = gltf.scene.getObjectByName("Interior"), wheel = gltf.scene.getObjectByName("SteeringWheel")
+    inside.scale.setScalar(spec.scale)
     for (const part of [interior, wheel]) if (part) inside.add(part)
     const gauges = gltf.scene.getObjectByName("Gauges") || inside.getObjectByName("Gauges")
     if (gauges?.isMesh) gauges.material = gaugeMat

@@ -6,11 +6,12 @@ import { createWater } from "./water.js"
 import { makeWaterNormals } from "./atmosphere.js"
 import { createForest } from "./forest.js"
 import { createGroundCover } from "./groundcover.js"
-import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT } from "./roads.js"
+import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT, ROAD_HALF } from "./roads.js"
+export { ROAD_HALF }
 import { surfaceMaterial, terrainMaterial, addGrime } from "./surfaces.js"
 
 export const SIZE = 3600, SEG = 360, HALF = SIZE / 2, STEP = SIZE / SEG
-export const WATER = -3, ROAD_HALF = 6, HUB_R = 42, ISLAND_R = 12.9
+export const WATER = -3, HUB_R = 42, ISLAND_R = 12.9
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 export const lerp = (a, b, t) => a + (b - a) * t
@@ -201,8 +202,8 @@ export const heights = new Float32Array(N * N)
   const rd = new Float32Array(N * N).fill(1e9), ry = new Float32Array(N * N)
   for (const E of EDGES) for (let i = 0; i < E.pts.length - 1; i++) {
     const p = E.pts[i], q = E.pts[i + 1], sx = q.x - p.x, sz = q.z - p.z, l2 = sx * sx + sz * sz
-    const i0 = Math.max(0, Math.floor((Math.min(p.x, q.x) - 50 + HALF) / STEP)), i1 = Math.min(SEG, Math.ceil((Math.max(p.x, q.x) + 50 + HALF) / STEP))
-    const j0 = Math.max(0, Math.floor((Math.min(p.z, q.z) - 50 + HALF) / STEP)), j1 = Math.min(SEG, Math.ceil((Math.max(p.z, q.z) + 50 + HALF) / STEP))
+    const i0 = Math.max(0, Math.floor((Math.min(p.x, q.x) - 60 + HALF) / STEP)), i1 = Math.min(SEG, Math.ceil((Math.max(p.x, q.x) + 60 + HALF) / STEP))
+    const j0 = Math.max(0, Math.floor((Math.min(p.z, q.z) - 60 + HALF) / STEP)), j1 = Math.min(SEG, Math.ceil((Math.max(p.z, q.z) + 60 + HALF) / STEP))
     for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
       const x = -HALF + ii * STEP, z = -HALF + j * STEP
       const t = clamp(((x - p.x) * sx + (z - p.z) * sz) / l2, 0, 1)
@@ -217,7 +218,7 @@ export const heights = new Float32Array(N * N)
       const d = Math.hypot(x - t.x, z - t.z)
       if (d < 230) h = lerp(h, t.y - 0.3, smooth((230 - d) / 100))
     }
-    if (rd[k] < 50) h = lerp(h, ry[k] - 0.25, smooth((50 - rd[k]) / 40))
+    if (rd[k] < 60) h = lerp(h, ry[k] - 0.25, smooth((60 - rd[k]) / 44))
     heights[k] = h
   }
 }
@@ -741,8 +742,8 @@ export function buildWorld(scene, opts = {}) {
     if (slope > 0.85) continue
     if (TOWNS.some((t) => Math.hypot(x - t.x, z - t.z) < 160)) continue
     const r = nearestRoad(x, z, 40)
-    if (r && r.d < 14) continue
-    const wet = h < WATER + 9, roadside = r && r.d < 32, pick = tr()
+    if (r && r.d < ROAD_HALF + 8) continue
+    const wet = h < WATER + 9, roadside = r && r.d < ROAD_HALF + 26, pick = tr()
     // Species: 0 fir, 1 hemlock, 2 cedar, 3 alder, 4 snag.
     const sp = wet ? (pick < 0.15 ? 0 : pick < 0.35 ? 1 : pick < 0.68 ? 2 : 3)
       : roadside ? (pick < 0.45 ? 0 : pick < 0.62 ? 1 : pick < 0.78 ? 2 : pick < 0.97 ? 3 : 4)
@@ -773,7 +774,7 @@ export function buildWorld(scene, opts = {}) {
     spot(320, (x, z) => {
       const c = site(x, z)
       if (!c || c.slope > 0.9) return
-      const verge = c.d < 26 ? 1 - smooth((c.d - 14) / 12) : 0, inTown = c.town < 170
+      const verge = c.d < 30 ? 1 - smooth((c.d - 18) / 12) : 0, inTown = c.town < 170
       const pick = rr()
       if (c.wood > 0.45 && !inTown && pick < c.wood * 0.75) {
         const k = rr() < 0.62 ? 0 : 1
@@ -788,14 +789,14 @@ export function buildWorld(scene, opts = {}) {
       if (!c || c.town < 160) return
       const p = 0.12 + smooth((c.slope - 0.25) * 3) * 0.7 + (c.h < WATER + 4 ? 0.3 : 0)
       if (rr() > p) return
-      const big = rr(), k = big < 0.65 || c.d < 16 ? 4 : big < 0.92 || c.d < 26 ? 5 : 6
+      const big = rr(), k = big < 0.65 || c.d < 20 ? 4 : big < 0.92 || c.d < 30 ? 5 : 6
       const sc = 0.7 + rr() * 0.7
       out.push([x, c.h - 0.18 * sc * (k - 3), z, sc, rr() * 6.283, k])
     })
     // Stumps and fallen logs in the woods.
     spot(2, (x, z) => {
       const c = site(x, z)
-      if (!c || c.wood < 0.5 || c.d < 18 || c.town < 180 || c.slope > 0.45 || rr() > c.wood * 0.55) return
+      if (!c || c.wood < 0.5 || c.d < 22 || c.town < 180 || c.slope > 0.45 || rr() > c.wood * 0.55) return
       const k = rr() < 0.6 ? 7 : 8
       out.push([x, c.h - (k === 8 ? 0.12 : 0.05), z, 0.8 + rr() * 0.4, rr() * 6.283, k])
     })
