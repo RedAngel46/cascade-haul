@@ -162,3 +162,4 @@ button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.3
 .who-row input:focus { border-color: #ff6a4d; }
 .profile .who span { display: block; }
 .profile .who .company { color: #ff8a6a; font-weight: 600; }
+#tele { position: fixed; left: 18px; bottom: 18px; margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(8,12,16,0.78); border: 1px solid rgba(255,255,255,0.1); font: 12px/1.45 ui-monospace, Menlo, monospace; color: #cfe3ea; white-space: pre; pointer-events: none; }

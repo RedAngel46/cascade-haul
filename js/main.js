@@ -287,6 +287,7 @@ addEventListener("keydown", (e) => {
   if (hit("camera", e.code)) { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
   if (hit("map", e.code)) state.showMap = !state.showMap
   if (hit("horn", e.code)) audio.horn(true)
+  if (e.code === "KeyT") $("tele").hidden = !$("tele").hidden   // vehicle-dynamics telemetry
   if (hit("board", e.code)) act("E")
   if (hit("fuel", e.code)) act("F")
   if (hit("repair", e.code)) act("R")
@@ -794,6 +795,16 @@ function frame(now) {
   updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
   audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer })
   if (state.mode !== "title") hud.update(state, truck, gps)
+  if (!$("tele").hidden && truck.tele) {
+    const T = truck.tele, deg = (x) => ((x * 180) / Math.PI).toFixed(2).padStart(7), kN = (x) => (x / 1000).toFixed(1).padStart(7)
+    $("tele").textContent = `speed     ${(T.vx * 2.23694).toFixed(1).padStart(7)} mph
+steer δ   ${deg(truck.steer)} °
+alpha_f   ${deg(T.af)} °     alpha_r ${deg(T.ar)} °
+F_yf      ${kN(T.Fyf)} kN    F_yr    ${kN(T.Fyr)} kN
+F_zf      ${kN(T.Fzf)} kN    F_zr    ${kN(T.Fzr)} kN
+yawRate   ${deg(T.r)} °/s   a_y     ${(truck.ay / 9.81).toFixed(2).padStart(6)} g
+K_us      ${(T.K * 180 / Math.PI * 9.81).toFixed(2).padStart(7)} °/g   mu ${T.mu}`
+  }
   filmPass.uniforms.time.value = time
   clouds.uniforms.time.value = time
   world.forest.update(camera.position, time)

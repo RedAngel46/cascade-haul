@@ -24,7 +24,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
-const shot = async (name, wait = 1500) => { await page.waitForTimeout(wait); await page.screenshot({ path: `${shots}/${name}.png` }) }
+const shot = async (name, wait = 1500) => { await page.waitForTimeout(wait); await page.screenshot({ path: `${shots}/${name}.png`, timeout: 120000 }) }
 const H = (fn, arg) => page.evaluate(fn, arg)
 
 await page.goto(url, { timeout: 180000 })

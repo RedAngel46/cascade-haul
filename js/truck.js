@@ -63,21 +63,73 @@ export function hullPoints(t) {
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
+// --- Vehicle dynamics --------------------------------------------------------------------------
+// Planar dynamic bicycle model of the tractor (body frame: x forward, y left, yaw r + to the left).
+// The truck's position is the middle of the drive axles; the centre of mass sits b metres ahead of
+// it and a = L - b behind the steer axle. Each axle's lateral force comes from its slip angle
+//   α_f = atan2(v_y + a·r, v_x) - δ,   α_r = atan2(v_y - b·r, v_x)
+// through a simplified Pacejka curve  F_y = -μ_eff·F_z·sin(C·atan(B·α)),  B = C_α / (C·μ·F_z),
+// with axle loads from the static split plus longitudinal transfer (∓ m·a_x·h/L) and a lateral
+// transfer (m·a_y·h/track) that, through tyre load sensitivity, lowers each axle's grip ceiling.
+//   m·(v̇_y + v_x·r) = F_yf·cos δ + F_yr,    I_z·ṙ = a·F_yf·cos δ - b·F_yr
+// Integrated with semi-implicit Euler in fixed substeps. Below BLEND_LO m/s the slip angles are
+// meaningless, so it blends into the kinematic model (no rear slip), which keeps yard work exact.
+export const VEHICLE_DYNAMICS_CONFIG = {
+  tractorMass: 9000,        // kg, tractor alone
+  cgAhead: 0.33,            // centre of mass ahead of the drive axles, as a share of the wheelbase
+  cgHeight: 1.25,           // m
+  track: 2.05,              // m, wheel track
+  yawInertia: 1.15,         // I_z = yawInertia · m · a · b
+  trailerEmpty: 7000,       // kg
+  trailerCargo: 18000,      // kg of cargo at cargo.mass = 1
+  kingpinShare: 0.42,       // share of the trailer's weight on the fifth wheel
+  corneringFront: 7.0,      // C_α per newton of axle load (1/rad), steer axle
+  corneringRear: 9.0,       // C_α per newton of axle load (1/rad), drive tandem (duals: stiffer)
+  mu: 0.85, muGravel: 0.6, muWet: 0.5,
+  pacejkaC: 1.35,           // shape: how soon the curve rounds off past its peak
+  loadSensitivity: 0.12,    // grip lost per unit of side load above the static side load
+  maxSteer: 0.55,           // rad, road wheel at full lock
+  steerSpeed: 16,           // m/s: lock = maxSteer / (1 + (v / steerSpeed)²), keyboard only
+  wheelRate: 1.1, wheelReturn: 1.7, // steering wheel turn and return rates (full lock per second)
+  blendLo: 2, blendHi: 5,   // m/s: kinematic below, dynamic above
+  substep: 1 / 240, maxSubsteps: 16,
+}
+
+function axleLoads(t, C, aX, aY) {
+  const L = t.wb || 6.2, g = 9.81
+  const tr = t.trailer, mk = tr ? (C.trailerEmpty + C.trailerCargo * tr.cargo.mass) * C.kingpinShare : 0
+  const m = C.tractorMass + mk
+  // Centre of mass: tractor's own, pulled back toward the fifth wheel by the kingpin load.
+  const b = (C.tractorMass * C.cgAhead * L + mk * HITCH) / m, a = L - b
+  const dLong = (m * aX * C.cgHeight) / L
+  const Fzf = Math.max(0.15 * m * g * b / L, (m * g * b) / L - dLong)
+  const Fzr = Math.max(0.15 * m * g * a / L, (m * g * a) / L + dLong)
+  return { m, a, b, L, Fzf, Fzr, Iz: C.yawInertia * m * a * b, aY }
+}
+
+/** Lateral force of one axle: Pacejka-style, with each side's load sensitivity lowering the peak. */
+function axleForce(alpha, Fz, static_, Ca, mu, C, aY, m) {
+  const dF = Math.min(Fz * 0.48, Math.abs((Fz / (m * 9.81)) * m * aY * C.cgHeight / C.track))
+  const side = (f) => f * (1 - C.loadSensitivity * Math.max(0, f / (static_ / 2) - 1))
+  const muEff = (mu * (side(Fz / 2 + dF) + side(Fz / 2 - dF))) / Fz
+  const B = (Ca * Fz) / (C.pacejkaC * muEff * Fz)
+  return { F: -muEff * Fz * Math.sin(C.pacejkaC * Math.atan(B * alpha)), muEff }
+}
+
 /** Advance the truck by dt. input: { throttle 0..1, reverse 0..1, steer -1..1 (left +), handbrake } */
 export function stepTruck(t, input, dt, blockedAt) {
   const WB = t.wb || 6.2
   const v = t.speed, av = Math.abs(v)
   const mass = t.trailer ? 1 + 0.6 * t.trailer.cargo.mass : 1
 
-  t.wheel ??= 0
-  // Steering (the model Ocean Drive uses, tuned for a semi): the wheel turns toward the key at a
-  // steady rate and comes back when you let go; the front wheels then ease toward the wheel. Lock
-  // shrinks smoothly with speed, lock = max / (1 + (v / 7.5)²), the same curve both ways: about 31°
-  // in a yard, 7.5° at 30 mph, 2° at 65 mph.
-  const wheelRate = input.steer === 0 ? 1.6 : 1.0
+  const C = VEHICLE_DYNAMICS_CONFIG
+  t.wheel ??= 0; t.vy ??= 0; t.r ??= 0; t.ax ??= 0; t.ay ??= 0
+  // Steering wheel: turns toward the key at a steady rate and comes back when you let go. The
+  // road-wheel angle follows it directly; at speed the keyboard lock shrinks gently, and the tyres
+  // (not a clamp) decide how hard the truck can turn.
+  const wheelRate = input.steer === 0 ? C.wheelReturn : C.wheelRate
   t.wheel += clamp(input.steer - t.wheel, -wheelRate * dt, wheelRate * dt)
-  const lock = 0.55 / (1 + (av / 7.5) ** 2)
-  t.steer += (t.wheel * lock - t.steer) * (1 - Math.exp(-dt * 5))
+  t.steer = t.wheel * C.maxSteer / (1 + (av / C.steerSpeed) ** 2)
 
   // Pedals.
   let throttle = 0, brake = 0
@@ -106,12 +158,44 @@ export function stepTruck(t, input, dt, blockedAt) {
   if (Math.abs(nv) <= dv && throttle === 0) nv = 0
   else nv -= Math.sign(nv) * Math.min(dv, Math.abs(nv))
   t.speed = nv
+  t.ax = (nv - v) / Math.max(dt, 1e-4)
 
-  // Kinematic bicycle model for the tractor.
+  // Lateral and yaw dynamics in fixed substeps.
   const prev = { x: t.x, z: t.z, heading: t.heading, tr: t.trailer && { ...t.trailer } }
-  t.heading += (nv / WB) * Math.tan(t.steer) * dt
-  t.x += Math.sin(t.heading) * nv * dt
-  t.z += Math.cos(t.heading) * nv * dt
+  const mu = (front.wet || rear.wet) ? C.muWet : t.paved ? C.mu : C.muGravel
+  const n = Math.min(C.maxSubsteps, Math.max(1, Math.ceil(dt / C.substep))), h = dt / n
+  const d = t.steer
+  let tele = null
+  for (let i = 0; i < n; i++) {
+    const vx = nv
+    const A = axleLoads(t, C, t.ax, t.ay)
+    // Kinematic reference: no slip at either axle.
+    const rK = (vx / A.L) * Math.tan(d), vyK = rK * A.b
+    const w = clamp((vx - C.blendLo) / (C.blendHi - C.blendLo), 0, 1)
+    if (w > 0) {
+      const af = Math.atan2(t.vy + A.a * t.r, vx) - d, ar = Math.atan2(t.vy - A.b * t.r, vx)
+      const sf = (A.m * 9.81 * A.b) / A.L, sr = (A.m * 9.81 * A.a) / A.L
+      const f = axleForce(af, A.Fzf, sf, C.corneringFront, mu, C, t.ay, A.m)
+      const r = axleForce(ar, A.Fzr, sr, C.corneringRear, mu, C, t.ay, A.m)
+      const vyDot = (f.F * Math.cos(d) + r.F) / A.m - vx * t.r
+      const rDot = (A.a * f.F * Math.cos(d) - A.b * r.F) / A.Iz
+      // Semi-implicit Euler: velocities first, then positions with the new velocities.
+      t.vy += vyDot * h; t.r += rDot * h
+      t.ay = (f.F * Math.cos(d) + r.F) / A.m
+      const Kus = (A.m / A.L) * (A.b / (C.corneringFront * A.Fzf) - A.a / (C.corneringRear * A.Fzr))
+      tele = { vx, af, ar, Fyf: f.F, Fyr: r.F, Fzf: A.Fzf, Fzr: A.Fzr, r: t.r, K: Kus, mu: mu }
+    }
+    // Blend toward the kinematic state at low speed (and in reverse).
+    t.vy = lerp(vyK, t.vy, w); t.r = lerp(rK, t.r, w)
+    if (w === 0) { t.ay = vx * rK; tele = { vx, af: 0, ar: 0, Fyf: 0, Fyr: 0, Fzf: A.Fzf, Fzr: A.Fzr, r: rK, K: 0, mu } }
+    t.heading += t.r * h
+    // The position is the drive-axle middle: its sideways speed is v_y - b·r.
+    const lat = t.vy - A.b * t.r
+    const fx = Math.sin(t.heading), fz = Math.cos(t.heading), lx = Math.cos(t.heading), lz = -Math.sin(t.heading)
+    t.x += (fx * vx + lx * lat) * h
+    t.z += (fz * vx + lz * lat) * h
+  }
+  t.tele = tele
 
   // Trailer: its axle slides toward the hitch without slipping sideways.
   if (t.trailer) {
@@ -148,13 +232,14 @@ export function stepTruck(t, input, dt, blockedAt) {
         t.impact = av
         if (av > 2) t.damage = Math.min(100, t.damage + av * 0.8)
         t.speed = -nv * 0.15
+        t.vy = 0; t.r = 0
         break
       }
     }
     // A turn that is blocked on its own (the cab corner brushing a post) must not lock the wheel:
     // if only the new heading is blocked, the truck still turns away from what it touches.
     if (t.impact && Math.abs(nv) > 0.01) {
-      const turned = wrap(prev.heading + (nv / WB) * Math.tan(t.steer) * dt)
+      const turned = wrap(prev.heading + (nv / WB) * Math.tan(t.steer) * dt)   // kinematic turn
       const save = { x: t.x, z: t.z, heading: t.heading }
       t.heading = turned
       if (hullPoints(t).some(([px, pz]) => blockedAt(px, pz))) Object.assign(t, save)
@@ -184,8 +269,9 @@ export function stepTruck(t, input, dt, blockedAt) {
   const ly = groundAt(t.x + lx * 1.1 + Math.sin(t.heading) * 2.8, t.z + lz * 1.1 + Math.cos(t.heading) * 2.8).y
   const ryy = groundAt(t.x - lx * 1.1 + Math.sin(t.heading) * 2.8, t.z - lz * 1.1 + Math.cos(t.heading) * 2.8).y
   t.y = lerp(t.y, ry, k)
-  t.pitch = lerp(t.pitch, Math.atan2(fy - ry, WB), k)
-  t.roll = lerp(t.roll, clamp(Math.atan2(ly - ryy, 2.2) + clamp(nv * Math.tan(t.steer) * 0.004, -0.04, 0.04), -0.2, 0.2), k)
+  // Ground slope plus a little dive under braking and squat under throttle (from a_x).
+  t.pitch = lerp(t.pitch, Math.atan2(fy - ry, WB) + clamp(t.ax * 0.003, -0.02, 0.012), k)
+  t.roll = lerp(t.roll, clamp(Math.atan2(ly - ryy, 2.2) + clamp(t.ay * 0.009, -0.06, 0.06), -0.2, 0.2), k)
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t)
     const hy = t.y + Math.sin(t.pitch) * HITCH, ay = groundAt(tr.x, tr.z).y
@@ -452,7 +538,11 @@ export function syncTruckView(view, t, trailerView) {
   g.position.set(t.x, t.y, t.z)
   g.rotation.set(-t.pitch, t.heading, t.roll, "YXZ")
   for (const s of view.spinners) s.rotation.x = t.wheelSpin
-  for (const p of view.steer) p.rotation.y = t.steer
+  // Ackermann: the inner front wheel turns tighter than the outer one (same turn centre).
+  { const L = t.wb || 6.2, d = t.steer, half = 1.02
+    const inner = Math.abs(d) < 1e-4 ? d : Math.atan(L / (L / Math.tan(Math.abs(d)) - half)) * Math.sign(d)
+    const outer = Math.abs(d) < 1e-4 ? d : Math.atan(L / (L / Math.tan(Math.abs(d)) + half)) * Math.sign(d)
+    for (const p of view.steer) p.rotation.y = (p.name === "SteerL") === (d > 0) ? inner : outer }
   view.wheelSpin.rotation.z = -t.steer * 6
   if (trailerView && t.trailer) {
     const tr = t.trailer, h = hitchOf(t)
