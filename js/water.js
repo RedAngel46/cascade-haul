@@ -89,13 +89,15 @@ export function createWater({ size, level, depth, grid, maxDepth, normals, resol
         vec3 V = toEye / dist;
         vec3 n = ripples( worldPosition.xz );
         // Calmer far away, so the distance doesn't shimmer.
-        n = normalize( mix( n, vec3( 0.0, 1.0, 0.0 ), smoothstep( 150.0, 1400.0, dist ) * 0.75 ) );
+        n = normalize( mix( n, vec3( 0.0, 1.0, 0.0 ), smoothstep( 40.0, 600.0, dist ) * 0.85 ) );
         float shadow = getShadowMask();
 
-        vec2 distortion = n.xz * ( 0.001 + 1.5 / ( dist + 40.0 ) );
+        vec2 distortion = n.xz * ( 0.001 + 0.5 / ( dist + 40.0 ) );
         vec3 reflection = texture2D( mirrorSampler, mirrorCoord.xy / mirrorCoord.w + distortion ).rgb;
         float cosT = clamp( dot( V, n ), 0.0, 1.0 );
-        float fresnel = 0.02 + 0.98 * pow( 1.0 - cosT, 5.0 );
+        // Rough lake water never mirrors the hazy sky at full strength; at a low angle that turned it white.
+        float fresnel = ( 0.02 + 0.98 * pow( 1.0 - cosT, 5.0 ) ) * 0.62;
+        reflection = min( reflection, vec3( 1.4 ) ) * vec3( 0.78, 0.86, 0.92 );
 
         // Light coming back up out of the water: green over the shallows, near black when deep.
         float deep = smoothstep( 0.2, 5.5, depth );
@@ -109,12 +111,13 @@ export function createWater({ size, level, depth, grid, maxDepth, normals, resol
         // Foam where the water laps the shore.
         float lap = 0.5 + 0.5 * sin( time * 1.3 + worldPosition.x * 0.11 + worldPosition.z * 0.07 );
         float foamTex = texture2D( normalSampler, worldPosition.xz / 5.0 + vec2( time / 40.0, 0.0 ) ).r;
-        float foam = ( 1.0 - smoothstep( 0.02, 0.22 + 0.25 * lap, depth ) ) * smoothstep( 0.42, 0.62, foamTex + 0.15 );
-        colour = mix( colour, bodyLight * 1.6, foam * 0.55 );
+        // Foam only in a thin lapping line at the shore, not across whole shallow flats (it read as snow).
+        float foam = ( 1.0 - smoothstep( 0.0, 0.05 + 0.07 * lap, depth ) ) * smoothstep( 0.55, 0.75, foamTex + 0.1 );
+        colour = mix( colour, bodyLight * 1.2, foam * 0.35 );
 
         // Clear at the very edge, so the shore sand shows through instead of a hard line.
-        float alpha = max( smoothstep( 0.0, 1.4, depth ), fresnel );
-        alpha = max( alpha, foam * 0.6 );
+        float alpha = max( smoothstep( 0.0, 0.6, depth ) * 0.92, fresnel );
+        alpha = max( alpha, foam * 0.4 );
         gl_FragColor = vec4( colour, clamp( alpha, 0.0, 1.0 ) );
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

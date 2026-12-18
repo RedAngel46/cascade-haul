@@ -32,15 +32,7 @@
         <button id="btnQuick" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span>Quick job</span></button>
         <button id="btnBoard" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span>Freight board</span></button>
         <div class="sep"></div>
-        <div class="drop" id="dropTruck">
-          <button class="mi dropbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10v9H3zM13 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>Truck &amp; paint</span><i>›</i></button>
-          <div class="dropmenu wide">
-            <div class="label">Choose your truck</div>
-            <div id="truckList" class="trucks"></div>
-            <div class="label">Paint</div>
-            <div id="paintList" class="paints"></div>
-          </div>
-        </div>
+        <button id="btnGarage" class="mi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 4l9 6v10H3z"/><path d="M7 20v-7h10v7M7 16h10"/></svg><span>Garage &amp; trucks</span><i>›</i></button>
         <div class="drop" id="dropSteer">
           <button class="mi dropbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M4.5 10.5h5.5M14 10.5h5.5M12 14v6"/></svg><span>Steering</span><i>›</i></button>
           <div class="dropmenu">
@@ -69,13 +61,14 @@
           <article><small>New</small><b>Four-lane highways</b><p>Two lanes each way, paved shoulders and two-lane roundabouts.</p></article>
           <article><small>New</small><b>Long-hood sleeper</b><p>A classic long-hood truck with a chrome grille joins the aero sleeper.</p></article>
           <article><small>Tip</small><b>Steadier steering</b><p>The wheel turns gently at speed. Choose mouse steering under Steering.</p></article>
-          <article><small>Coming</small><b>More trucks and garages</b><p>More American trucks, your own garages and a dealer are on the way.</p></article>
+          <article><small>New</small><b>Your own garage</b><p>Pick the truck you drive, buy more and expand your garage from 3 to 5 spaces. Press G in your home yard.</p></article>
         </div>
         <div class="dots"></div>
       </aside>
       <div class="controls" id="controlList" hidden></div>
     </div>
 
+    <div id="garage" class="overlay" hidden></div>
     <div id="confirmBox" class="overlay" hidden>
       <div class="confirm-card"><p id="confirmText"></p><div class="buttons"><button id="btnConfirmYes" class="primary">Yes, start over</button><button id="btnConfirmNo">Cancel</button></div></div>
     </div>
