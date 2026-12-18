@@ -73,10 +73,10 @@ export function stepTruck(t, input, dt, blockedAt) {
   // Linear steering: holding a key turns the wheel at one steady rate (1.4 s from centre to full
   // lock), letting go brings it back at a steady rate too, and the front wheels follow the
   // wheel straight away. At speed the lock scales down evenly so the turn never asks for more
-  // than ~2 m/s² of sideways grip.
+  // than ~4.5 m/s² of sideways grip (full lock: a 9 to 11 m turning radius).
   const wheelRate = input.steer === 0 ? 1.1 : 0.72
   t.wheel += clamp(input.steer - t.wheel, -wheelRate * dt, wheelRate * dt)
-  const maxSteer = Math.min(0.62, Math.atan((2.0 * WB) / Math.max(1, v * v)))
+  const maxSteer = Math.min(0.5, Math.atan((4.5 * WB) / Math.max(1, v * v)))
   t.steer = t.wheel * maxSteer
 
   // Pedals.
