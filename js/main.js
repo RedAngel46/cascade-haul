@@ -393,6 +393,17 @@ function prompts(c) {
 
 // --- Menus --------------------------------------------------------------------------------
 
+// In-page yes/no box. The browser's own confirm() can be switched off ("don't show more dialogs")
+// or blocked in an embedded browser: it then answers "no" at once and the button seems dead.
+function askConfirm(text) {
+  return new Promise((done) => {
+    $("confirmText").textContent = text; $("confirmBox").hidden = false
+    const close = (ok) => { $("confirmBox").hidden = true; $("btnConfirmYes").onclick = $("btnConfirmNo").onclick = null; done(ok) }
+    $("btnConfirmYes").onclick = () => close(true); $("btnConfirmNo").onclick = () => close(false)
+  })
+}
+const RESET_Q = "Start a new career? Your money and deliveries will be reset."
+
 let session = false   // a career is running (the title menu was opened with Esc)
 function startGame(fromSave, home = 0) {
   audio.start()
@@ -432,14 +443,14 @@ function togglePause() {
   if (state.mode === "drive") openMainMenu()
 }
 function openMainMenu() {
-  save(); audio.horn(false)
+  save(); audio.horn(false); keys.clear(); dragging = false
   state.mode = "title"
   $("hud").hidden = true; $("pause").hidden = true
   $("title").hidden = false
   refreshTitle()
 }
 function resume() {
-  state.mode = "drive"; state.snapCam = true
+  state.mode = "drive"; state.snapCam = true; keys.clear()
   $("title").hidden = true; $("hud").hidden = false
 }
 $("btnNew").onclick = (e) => { e.stopPropagation(); openHomePicker() }
@@ -494,8 +505,8 @@ function selectUS(i, scroll) {
 }
 $("homePick").addEventListener("click", (e) => { const b = e.target.closest("[data-us]"); if (b) selectUS(+b.dataset.us, b.tagName !== "BUTTON") })
 $("btnHomeBack").onclick = () => { $("homePick").hidden = true }
-$("btnHomeGo").onclick = () => {
-  if (session || hasSave()) { if (!confirm("Start a new career? Your money and deliveries will be reset.")) return }
+$("btnHomeGo").onclick = async () => {
+  if ((session || hasSave()) && !(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
   const region = regionFor(usPick), same = region.every((r, k) => r.name === TOWNS[k].name)
   if (!same) {
@@ -511,6 +522,17 @@ $("btnHomeGo").onclick = () => {
   $("homePick").hidden = true
   startGame(false, 0)
 }
+// Title menu: each button with › opens its panel beside the menu; a click elsewhere closes it.
+for (const d of document.querySelectorAll(".mainmenu .drop")) {
+  d.querySelector(".dropbtn").onclick = (e) => {
+    e.stopPropagation()
+    const open = !d.classList.contains("open")
+    for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open")
+    d.classList.toggle("open", open)
+  }
+  d.querySelector(".dropmenu").onclick = (e) => e.stopPropagation()
+}
+addEventListener("click", () => { for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open") })
 // After a reload for a new region, the career starts by itself in the new home town.
 function pendingStart() {
   let p = null
@@ -580,8 +602,8 @@ function renderControlList() {
   ].join("")
   $("pauseHint").innerHTML = `${primary("throttle")}/${primary("reverse")} drive · ${primary("left")}/${primary("right")} steer · ${primary("brake")} parking brake · ${primary("board")} freight · ${primary("fuel")} refuel · ${primary("repair")} repair · ${primary("camera")} camera · ${primary("map")} map · ${primary("horn")} horn`
 }
-$("btnReset").onclick = () => {
-  if (!confirm("Start a new career? Your money and deliveries will be reset.")) return
+$("btnReset").onclick = async () => {
+  if (!(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
   $("pause").hidden = true
   startGame(false)

@@ -163,3 +163,6 @@ button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.3
 .profile .who span { display: block; }
 .profile .who .company { color: #ff8a6a; font-weight: 600; }
 #tele { position: fixed; left: 18px; bottom: 18px; margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(8,12,16,0.78); border: 1px solid rgba(255,255,255,0.1); font: 12px/1.45 ui-monospace, Menlo, monospace; color: #cfe3ea; white-space: pre; pointer-events: none; }
+#confirmBox { z-index: 40; }
+.confirm-card { width: min(420px, 90vw); padding: 22px 24px; border-radius: 16px; background: rgba(14,20,26,0.96); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 30px 80px rgba(0,0,0,0.5); }
+.confirm-card p { margin: 0 0 16px; line-height: 1.5; }
