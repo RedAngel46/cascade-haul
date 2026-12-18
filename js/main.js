@@ -752,10 +752,12 @@ function updateCamera(dt, time) {
   } else if (state.cam === 1) {
     view.group.updateMatrixWorld()
     const [ex, ey, ez] = view.spec.eye
-    const eye = view.group.localToWorld(v1.set(ex, ey, ez))
-    const look = view.group.localToWorld(v2.set(ex + Math.sin(orbitYaw) * Math.cos(orbitPitch), ey - 0.2 + Math.sin(orbitPitch), ez + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
+    // The driver's seat rides on the cab's air springs: a little extra lean, nod and bounce.
+    const seat = t.susp ? t.susp.seat : { r: 0, p: 0, y: 0 }
+    const eye = view.group.localToWorld(v1.set(ex, ey + seat.y, ez))
+    const look = view.group.localToWorld(v2.set(ex + Math.sin(orbitYaw) * Math.cos(orbitPitch), ey + seat.y - 0.2 + Math.sin(orbitPitch) - seat.p, ez + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
     camera.position.copy(eye)
-    camera.up.set(0, 1, 0).applyQuaternion(view.group.quaternion)
+    camera.up.set(-Math.sin(seat.r), Math.cos(seat.r), 0).applyQuaternion(view.group.quaternion)
     camera.lookAt(look)
   } else {
     const mid = t.trailer ? 6 : 2
@@ -828,7 +830,11 @@ alpha_f   ${deg(T.af)} °     alpha_r ${deg(T.ar)} °
 F_yf      ${kN(T.Fyf)} kN    F_yr    ${kN(T.Fyr)} kN
 F_zf      ${kN(T.Fzf)} kN    F_zr    ${kN(T.Fzr)} kN
 yawRate   ${deg(T.r)} °/s   a_y     ${(truck.ay / 9.81).toFixed(2).padStart(6)} g
-K_us      ${(T.K * 180 / Math.PI * 9.81).toFixed(2).padStart(7)} °/g   mu ${T.mu}`
+K_us      ${(T.K * 180 / Math.PI * 9.81).toFixed(2).padStart(7)} °/g   mu ${T.mu}` + (T.c ? `
+— suspension (FL FR RL RR) —
+travel    ${T.c.map((c) => (c * 100).toFixed(1).padStart(6)).join("")}  cm
+F_z       ${T.Fz.map((f) => (f / 1000).toFixed(1).padStart(6)).join("")}  kN
+bodyRoll  ${deg(T.roll)} °     bodyPitch ${deg(T.pitch)} °` : "")
   }
   filmPass.uniforms.time.value = time
   clouds.uniforms.time.value = time

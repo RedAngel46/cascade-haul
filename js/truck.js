@@ -87,12 +87,121 @@ export const VEHICLE_DYNAMICS_CONFIG = {
   corneringRear: 9.0,       // C_α per newton of axle load (1/rad), drive tandem (duals: stiffer)
   mu: 0.85, muGravel: 0.6, muWet: 0.5,
   pacejkaC: 1.35,           // shape: how soon the curve rounds off past its peak
-  loadSensitivity: 0.12,    // grip lost per unit of side load above the static side load
+  loadSensitivity: 0.12,    // grip lost per unit of side load above the static side load (steer axle)
+  loadSensitivityRear: 0.04,// the same for the drive tandem: eight tyres share the load, so it hardly fades
   maxSteer: 0.55,           // rad, road wheel at full lock
   steerSpeed: 16,           // m/s: lock = maxSteer / (1 + (v / steerSpeed)²), keyboard only
   wheelRate: 1.1, wheelReturn: 1.7, // steering wheel turn and return rates (full lock per second)
   blendLo: 2, blendHi: 5,   // m/s: kinematic below, dynamic above
   substep: 1 / 240, maxSubsteps: 16,
+}
+
+// --- Suspension ---------------------------------------------------------------------------------
+// Sprung body with three degrees of freedom (heave z, pitch θ nose-up +, roll φ left-up +) on four
+// spring-damper corners: steer axle L/R and drive tandem L/R (both tandem axles act as one per side;
+// solid axles, so the wheels follow the road). Corner i sits ℓ_i ahead of the centre of mass and y_i
+// to the left. Travel (compression +, relative to ride height, levelled like air suspension):
+//   c_i = g_i - (z + ℓ_i·θ + y_i·φ),  clamped to [-droop, maxCompression] for the wheel position
+//   F_i = max(0, F0_i + k·c_i + c_bump|rebound·ċ_i ± k_arb·(c_L - c_R) + bump stop)
+//   m_s·z̈ = ΣF_i - m_s·g
+//   I_x·φ̈ = Σ y_i·F_i + m_s·a_y·(h_cg - h_rc)          (lean away from the turn)
+//   I_y·θ̈ = Σ ℓ_i·F_i + m_s·a_x·(h_cg - h_pc)          (squat under throttle, dive under braking)
+// Tyre load per side: F_z = F_i + unsprung weight + the share of a_y carried by the links
+// (m_s·a_y·h_rc / track); that F_z feeds the tyre curves directly.
+export const SUSPENSION_CONFIG = {
+  restLength: 0.28,          // m, spring length at ride height (for the wheel travel readout)
+  maxCompression: 0.12,      // m of bump travel before the bump stop
+  maxDroop: 0.1,             // m of rebound travel before the wheel hangs
+  stiffness: { front: 230e3, rear: 420e3 },        // N/m per side (rear: both tandem axles)
+  bumpDamping: { front: 14e3, rear: 22e3 },        // N·s/m while compressing
+  reboundDamping: { front: 24e3, rear: 38e3 },     // N·s/m while extending
+  antiRollStiffness: { front: 60e3, rear: 200e3 }, // N per m of left-right travel difference
+  springHalf: { front: 0.55, rear: 0.6 },          // m, spring spacing from the centre line
+  bumpStop: 2e6,             // N/m past full compression
+  unsprung: { front: 800, rear: 2400 },            // kg, axles and wheels
+  cgHeight: 1.25,            // m, centre of mass (also used by the tyre model)
+  rollCentre: 0.75,          // m, height of the roll centre
+  pitchCentre: 0.6,          // m, height of the pitch centre
+  rollRadius: 0.95,          // m, I_x = m_s·rollRadius²
+  pitchRadius: 2.3,          // m, I_y = m_s·pitchRadius²
+  trailerRoll: { stiffness: 3e6, damping: 3e5, radius: 1.1, rollCentre: 0.9 }, // N·m/rad, N·m·s/rad
+  cabBounce: { freq: 1.6, damping: 0.35, roll: 0.004, pitch: 0.004, heave: 0.004 }, // seat in the cab view (per m/s²)
+}
+
+function suspInit(t, G) {
+  const s = t.susp = { z: 0, vz: 0, th: 0, vth: 0, ph: 0, vph: 0, c: [0, 0, 0, 0], cv: [0, 0, 0, 0], F: [0, 0, 0, 0], Fz: [0, 0, 0, 0], g: G.slice(), gv: [0, 0, 0, 0],
+    seat: { r: 0, vr: 0, p: 0, vp: 0, y: 0, vy: 0 } }
+  // Rest on the road: a plane through the corner heights.
+  return suspRest(t, s, G)
+}
+function suspRest(t, s, G) {
+  const P = suspGeom(t)
+  const yf = P[0].y, lf = P[0].l, lr = P[2].l
+  s.ph = ((G[0] - G[1]) / (2 * yf) + (G[2] - G[3]) / (2 * P[2].y)) / 2
+  s.th = ((G[0] + G[1]) / 2 - (G[2] + G[3]) / 2) / (lf - lr)
+  s.z = (G[0] + G[1]) / 2 - lf * s.th
+  s.vz = s.vth = s.vph = 0
+  s.g = G.slice(); s.gv = [0, 0, 0, 0]
+  return s
+}
+/** Corners FL, FR, RL, RR: ℓ (ahead of the centre of mass), y (left), axle key. */
+function suspGeom(t) {
+  const S = SUSPENSION_CONFIG, A = axleLoads(t, VEHICLE_DYNAMICS_CONFIG, 0, 0)
+  return [
+    { l: A.a, y: S.springHalf.front, ax: "front" }, { l: A.a, y: -S.springHalf.front, ax: "front" },
+    { l: -A.b, y: S.springHalf.rear, ax: "rear" }, { l: -A.b, y: -S.springHalf.rear, ax: "rear" },
+  ]
+}
+/** One substep of the sprung body. G: road height under each corner now; aX, aY body accelerations. */
+function suspStep(t, A, G, aX, aY, h) {
+  const S = SUSPENSION_CONFIG, s = t.susp, g = 9.81
+  const ms = A.m - S.unsprung.front - S.unsprung.rear
+  const geom = [{ l: A.a, y: S.springHalf.front, ax: "front" }, { l: A.a, y: -S.springHalf.front, ax: "front" },
+    { l: -A.b, y: S.springHalf.rear, ax: "rear" }, { l: -A.b, y: -S.springHalf.rear, ax: "rear" }]
+  // Static (levelled) spring loads: the sprung weight split by the centre-of-mass position.
+  const F0f = (ms * g * A.b / A.L) / 2, F0r = (ms * g * A.a / A.L) / 2
+  let Fsum = 0, Mx = 0, My = 0
+  for (let i = 0; i < 4; i++) {
+    const P = geom[i], k = S.stiffness[P.ax]
+    const c = G[i] - (s.z + P.l * s.th + P.y * s.ph)
+    const cv = s.gv[i] - (s.vz + P.l * s.vth + P.y * s.vph)
+    s.c[i] = c; s.cv[i] = cv
+  }
+  for (let i = 0; i < 4; i++) {
+    const P = geom[i], k = S.stiffness[P.ax], c = s.c[i], cv = s.cv[i]
+    const other = i ^ 1, sign = P.y > 0 ? 1 : -1
+    const arb = S.antiRollStiffness[P.ax] * (c - s.c[other]) * 0.5   // each side takes half the bar's force
+    const damp = (cv > 0 ? S.bumpDamping : S.reboundDamping)[P.ax]
+    let F = (P.ax === "front" ? F0f : F0r) + k * c + damp * cv + arb
+    if (c > S.maxCompression) F += S.bumpStop * (c - S.maxCompression)
+    F = Math.max(0, F)
+    s.F[i] = F; Fsum += F; Mx += P.y * F; My += P.l * F
+    void sign
+  }
+  const Ix = ms * S.rollRadius ** 2, Iy = ms * S.pitchRadius ** 2
+  const az = Fsum / ms - g
+  const aph = (Mx + ms * aY * (S.cgHeight - S.rollCentre)) / Ix
+  const ath = (My + ms * aX * (S.cgHeight - S.pitchCentre)) / Iy
+  s.vz += az * h; s.vph += aph * h; s.vth += ath * h
+  s.z += s.vz * h; s.ph += s.vph * h; s.th += s.vth * h
+  // Tyre loads. A solid axle is a beam: the springs' left-right difference reaches the tyres scaled by
+  // spring spacing / wheel track. Plus unsprung weight, the share of a_y carried by the links (roll
+  // centre) and the share of a_x carried through the pitch centre.
+  const tw = VEHICLE_DYNAMICS_CONFIG.track
+  const latF = (ms * aY * S.rollCentre * (A.b / A.L)) / tw, latR = (ms * aY * S.rollCentre * (A.a / A.L)) / tw
+  const lon = (ms * aX * S.pitchCentre) / A.L / 2
+  const axle = (iL, sh, mu_, lat, dl) => {
+    const mean = (s.F[iL] + s.F[iL + 1]) / 2, half = ((s.F[iL] - s.F[iL + 1]) / 2) * (2 * sh / tw)
+    s.Fz[iL] = Math.max(0, mean + half + mu_ * g / 2 - lat + dl)
+    s.Fz[iL + 1] = Math.max(0, mean - half + mu_ * g / 2 + lat + dl)
+  }
+  axle(0, S.springHalf.front, S.unsprung.front, latF, -lon)
+  axle(2, S.springHalf.rear, S.unsprung.rear, latR, lon)
+  // Driver's seat on the cab's air springs: a second, softer spring-damper excited by the frame.
+  const st = s.seat, w = 2 * Math.PI * S.cabBounce.freq, z2 = 2 * S.cabBounce.damping * w, cb = S.cabBounce
+  st.vr += (-w * w * (st.r - cb.roll * aY) - z2 * st.vr) * h; st.r += st.vr * h
+  st.vp += (-w * w * (st.p + cb.pitch * aX) - z2 * st.vp) * h; st.p += st.vp * h
+  st.vy += (-w * w * (st.y + cb.heave * az) - z2 * st.vy) * h; st.y += st.vy * h
 }
 
 function axleLoads(t, C, aX, aY) {
@@ -107,14 +216,28 @@ function axleLoads(t, C, aX, aY) {
   return { m, a, b, L, Fzf, Fzr, Iz: C.yawInertia * m * a * b, aY }
 }
 
-/** Lateral force of one axle: Pacejka-style, with each side's load sensitivity lowering the peak. */
-function axleForce(alpha, Fz, static_, Ca, mu, C, aY, m) {
-  const dF = Math.min(Fz * 0.48, Math.abs((Fz / (m * 9.81)) * m * aY * C.cgHeight / C.track))
-  const side = (f) => f * (1 - C.loadSensitivity * Math.max(0, f / (static_ / 2) - 1))
-  const muEff = (mu * (side(Fz / 2 + dF) + side(Fz / 2 - dF))) / Fz
-  const B = (Ca * Fz) / (C.pacejkaC * muEff * Fz)
+/** Lateral force of one axle: Pacejka-style; each side's own load (from the suspension) sets its
+ *  grip through load sensitivity, so the loaded outside tyre bites and the unloaded inside one fades. */
+function axleForce(alpha, FzL, FzR, static_, Ca, mu, C, sens = C.loadSensitivity) {
+  const Fz = Math.max(1, FzL + FzR)
+  const side = (f) => f * (1 - sens * Math.max(0, f / (static_ / 2) - 1))
+  const muEff = Math.max(0.05, (mu * (side(FzL) + side(FzR))) / Fz)
+  const B = Ca / (C.pacejkaC * muEff)
   return { F: -muEff * Fz * Math.sin(C.pacejkaC * Math.atan(B * alpha)), muEff }
 }
+
+/** Road height under the four spring corners (FL, FR, RL, RR), sampled at the wheels and taken in
+ *  to the spring positions along the axle line. */
+function cornerGround(t) {
+  const S = SUSPENSION_CONFIG, A = axleLoads(t, VEHICLE_DYNAMICS_CONFIG, 0, 0), half = 1.02
+  const fx = Math.sin(t.heading), fz = Math.cos(t.heading), lx = Math.cos(t.heading), lz = -Math.sin(t.heading)
+  const at = (along, side) => groundAt(t.x + fx * along + lx * side, t.z + fz * along + lz * side).y
+  const fl = at(A.L, half), fr = at(A.L, -half), rl = at(0, half), rr = at(0, -half)
+  const fm = (fl + fr) / 2, rm = (rl + rr) / 2, sf = S.springHalf.front / half, sr = S.springHalf.rear / half
+  return [fm + (fl - fm) * sf, fm + (fr - fm) * sf, rm + (rl - rm) * sr, rm + (rr - rm) * sr]
+}
+function groundRoll(s) { const S = SUSPENSION_CONFIG; return ((s.g[0] - s.g[1]) / (2 * S.springHalf.front) + (s.g[2] - s.g[3]) / (2 * S.springHalf.rear)) / 2 }
+function groundPitch(t, s) { const A = axleLoads(t, VEHICLE_DYNAMICS_CONFIG, 0, 0); return ((s.g[0] + s.g[1]) - (s.g[2] + s.g[3])) / 2 / A.L }
 
 /** Advance the truck by dt. input: { throttle 0..1, reverse 0..1, steer -1..1 (left +), handbrake } */
 export function stepTruck(t, input, dt, blockedAt) {
@@ -152,6 +275,13 @@ export function stepTruck(t, input, dt, blockedAt) {
   if (!t.paved) decel += 0.8 + av * 0.05
   if (front.wet || rear.wet) decel += 3 + av * 0.3
   if (brake) decel += 6.2 / Math.sqrt(mass)
+  // Tyre limits from the live loads: the drive tandem can't push harder than μ·F_z, nor brake past μ·g.
+  if (t.susp) {
+    const muNow = (front.wet || rear.wet) ? C.muWet : t.paved ? C.mu : C.muGravel
+    const Am = axleLoads(t, C, 0, 0).m
+    if (throttle > 0) accel = Math.min(accel, (muNow * (t.susp.Fz[2] + t.susp.Fz[3])) / Am)
+    if (brake) decel = Math.min(decel, muNow * 9.81 + 0.6)
+  }
   if (input.handbrake) decel += 7
   let nv = v + accel * dt
   const dv = decel * dt
@@ -166,17 +296,25 @@ export function stepTruck(t, input, dt, blockedAt) {
   const n = Math.min(C.maxSubsteps, Math.max(1, Math.ceil(dt / C.substep))), h = dt / n
   const d = t.steer
   let tele = null
+  const G1 = cornerGround(t)
+  if (!t.susp || t.susp.c.some((c) => Math.abs(c) > 0.6) || G1.some((g, i) => Math.abs(g - t.susp.g[i]) > 1.5)) suspInit(t, G1)
+  const S = t.susp, G0 = S.g.slice(), Gi = [0, 0, 0, 0]
+  for (let i = 0; i < 4; i++) S.gv[i] = (G1[i] - G0[i]) / Math.max(dt, 1e-4)
   for (let i = 0; i < n; i++) {
     const vx = nv
     const A = axleLoads(t, C, t.ax, t.ay)
+    // Suspension first: its tyre loads are what the tyres below grip with.
+    for (let j = 0; j < 4; j++) Gi[j] = G0[j] + (G1[j] - G0[j]) * ((i + 1) / n)
+    suspStep(t, A, Gi, clamp(t.ax, -9, 9), clamp(t.ay, -9, 9), h)
+    A.Fzf = S.Fz[0] + S.Fz[1]; A.Fzr = S.Fz[2] + S.Fz[3]
     // Kinematic reference: no slip at either axle.
     const rK = (vx / A.L) * Math.tan(d), vyK = rK * A.b
     const w = clamp((vx - C.blendLo) / (C.blendHi - C.blendLo), 0, 1)
     if (w > 0) {
       const af = Math.atan2(t.vy + A.a * t.r, vx) - d, ar = Math.atan2(t.vy - A.b * t.r, vx)
       const sf = (A.m * 9.81 * A.b) / A.L, sr = (A.m * 9.81 * A.a) / A.L
-      const f = axleForce(af, A.Fzf, sf, C.corneringFront, mu, C, t.ay, A.m)
-      const r = axleForce(ar, A.Fzr, sr, C.corneringRear, mu, C, t.ay, A.m)
+      const f = axleForce(af, S.Fz[0], S.Fz[1], sf, C.corneringFront, mu, C)
+      const r = axleForce(ar, S.Fz[2], S.Fz[3], sr, C.corneringRear, mu, C, C.loadSensitivityRear)
       const vyDot = (f.F * Math.cos(d) + r.F) / A.m - vx * t.r
       const rDot = (A.a * f.F * Math.cos(d) - A.b * r.F) / A.Iz
       // Semi-implicit Euler: velocities first, then positions with the new velocities.
@@ -195,6 +333,8 @@ export function stepTruck(t, input, dt, blockedAt) {
     t.x += (fx * vx + lx * lat) * h
     t.z += (fz * vx + lz * lat) * h
   }
+  S.g = G1
+  if (tele) Object.assign(tele, { c: S.c.slice(), Fz: S.Fz.slice(), roll: S.ph - groundRoll(S), pitch: S.th - groundPitch(t, S) })
   t.tele = tele
 
   // Trailer: its axle slides toward the hitch without slipping sideways.
@@ -233,6 +373,7 @@ export function stepTruck(t, input, dt, blockedAt) {
         if (av > 2) t.damage = Math.min(100, t.damage + av * 0.8)
         t.speed = -nv * 0.15
         t.vy = 0; t.r = 0
+        if (t.susp) t.susp.vth += clamp(nv, -6, 6) * 0.05   // the jolt pitches the body
         break
       }
     }
@@ -261,22 +402,29 @@ export function stepTruck(t, input, dt, blockedAt) {
   t.fuel = Math.max(0, t.fuel - 0.027 * (0.3 + Math.max(0, throttle)) * (0.7 + 0.3 * mass) * av * dt)
   t.odo += av * dt
 
-  // Ride height, pitch and roll from the ground under the wheels.
+  // Ride height, pitch and roll come from the sprung body (suspension state). The model's origin is
+  // the drive-axle middle, b behind the centre of mass. Wheels stay on the road (see syncTruckView).
   const k = 1 - Math.exp(-dt * 10)
-  const fy = groundAt(t.x + Math.sin(t.heading) * WB, t.z + Math.cos(t.heading) * WB).y
-  const ry = groundAt(t.x, t.z).y
-  const lx = Math.cos(t.heading), lz = -Math.sin(t.heading)
-  const ly = groundAt(t.x + lx * 1.1 + Math.sin(t.heading) * 2.8, t.z + lz * 1.1 + Math.cos(t.heading) * 2.8).y
-  const ryy = groundAt(t.x - lx * 1.1 + Math.sin(t.heading) * 2.8, t.z - lz * 1.1 + Math.cos(t.heading) * 2.8).y
-  t.y = lerp(t.y, ry, k)
-  // Ground slope plus a little dive under braking and squat under throttle (from a_x).
-  t.pitch = lerp(t.pitch, Math.atan2(fy - ry, WB) + clamp(t.ax * 0.003, -0.02, 0.012), k)
-  t.roll = lerp(t.roll, clamp(Math.atan2(ly - ryy, 2.2) + clamp(t.ay * 0.009, -0.06, 0.06), -0.2, 0.2), k)
+  { const Ab = axleLoads(t, C, 0, 0).b
+    t.pitch = S.th; t.roll = S.ph
+    t.y = S.z - Ab * S.th }
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t)
     const hy = t.y + Math.sin(t.pitch) * HITCH, ay = groundAt(tr.x, tr.z).y
     tr.y = hy
     tr.pitch = lerp(tr.pitch, Math.atan2(hy - ay, LT), k)
+    // Trailer roll: its own springs and the cargo's height, driven by its lateral acceleration
+    // (v · its yaw rate), coupled to the tractor's roll through the fifth wheel.
+    const TR = SUSPENSION_CONFIG.trailerRoll, mt = VEHICLE_DYNAMICS_CONFIG.trailerEmpty + VEHICLE_DYNAMICS_CONFIG.trailerCargo * tr.cargo.mass
+    const rate = wrap(tr.heading - (tr.lastHeading ?? tr.heading)) / Math.max(dt, 1e-4); tr.lastHeading = tr.heading
+    const ayT = clamp(nv * rate, -9, 9), Ix = mt * TR.radius ** 2
+    tr.roll ??= 0; tr.vroll ??= 0
+    const hcg = 1.6 + 0.4 * tr.cargo.mass
+    const nsub = Math.max(1, Math.ceil(dt / (1 / 240))), hh = dt / nsub
+    for (let i = 0; i < nsub; i++) {
+      const M = -TR.stiffness * (tr.roll - t.roll * 0.5) - TR.damping * tr.vroll + mt * ayT * (hcg - TR.rollCentre)
+      tr.vroll += (M / Ix) * hh; tr.roll += tr.vroll * hh
+    }
     void h
   }
   t.wheelSpin += (nv / (t.wheelR || 0.553)) * dt
@@ -533,11 +681,33 @@ export function disposeTrailerView(v) {
   if (v.livery) { v.livery.map?.dispose(); v.livery.dispose() }
 }
 
+/** Where a wheel node sits on the rig: front or rear, its side offset (left +), its rest height, and
+ *  the factor from metres in the rig's frame to its parent's local units. */
+function wheelSlot(root, node, frontFrom) {
+  const p = root.worldToLocal(node.getWorldPosition(new THREE.Vector3()))
+  const ws = new THREE.Vector3(), rs = new THREE.Vector3()
+  node.parent.getWorldScale(ws); root.getWorldScale(rs)
+  return { front: p.z > frontFrom, side: p.x, base: node.position.y, k: rs.y / ws.y }
+}
+
 export function syncTruckView(view, t, trailerView) {
   const g = view.group
   g.position.set(t.x, t.y, t.z)
   g.rotation.set(-t.pitch, t.heading, t.roll, "YXZ")
   for (const s of view.spinners) s.rotation.x = t.wheelSpin
+  // Unsprung: each wheel stays on the road while the body moves on its springs. A solid axle, so a
+  // wheel's travel is the axle's mean travel plus its roll, scaled out from the springs to the wheel.
+  if (t.susp) {
+    g.updateMatrixWorld()
+    if (view.corners?.length !== view.spinners.length) view.corners = view.spinners.map((s) => wheelSlot(g, s, (t.wb || 6.2) * 0.5))
+    const S = SUSPENSION_CONFIG, c = t.susp.c
+    view.spinners.forEach((s, i) => {
+      const W = view.corners[i], a = W.front ? 0 : 2, sh = W.front ? S.springHalf.front : S.springHalf.rear
+      const mean = (c[a] + c[a + 1]) / 2, diff = (c[a] - c[a + 1]) / 2
+      const travel = clamp(mean + diff * (W.side / sh), -S.maxDroop, S.maxCompression)
+      s.position.y = W.base + travel * W.k
+    })
+  }
   // Ackermann: the inner front wheel turns tighter than the outer one (same turn centre).
   { const L = t.wb || 6.2, d = t.steer, half = 1.02
     const inner = Math.abs(d) < 1e-4 ? d : Math.atan(L / (L / Math.tan(Math.abs(d)) - half)) * Math.sign(d)
@@ -547,7 +717,10 @@ export function syncTruckView(view, t, trailerView) {
   if (trailerView && t.trailer) {
     const tr = t.trailer, h = hitchOf(t)
     trailerView.group.position.set(h.x, tr.y, h.z)
-    trailerView.group.rotation.set(-tr.pitch, tr.heading, 0, "YXZ")
+    trailerView.group.rotation.set(-tr.pitch, tr.heading, tr.roll || 0, "YXZ")
     for (const s of trailerView.spinners) s.rotation.x = t.wheelSpin
+    trailerView.group.updateMatrixWorld()
+    if (trailerView.corners?.length !== trailerView.spinners.length) trailerView.corners = trailerView.spinners.map((s) => wheelSlot(trailerView.group, s, 1e9))
+    trailerView.spinners.forEach((s, i) => { const W = trailerView.corners[i]; s.position.y = W.base - W.side * (tr.roll || 0) * W.k })
   }
 }
