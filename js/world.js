@@ -61,6 +61,14 @@ export const TOWNS = [
   { name: "Tacoma", x: -820, z: 660, depot: "Tacoma Steel Works", state: "Washington" },
   { name: "Enumclaw", x: -700, z: -880, depot: "Enumclaw Dairy", state: "Washington" },
 ]
+// Your region: the home town you picked on the US map and its five nearest towns take these six
+// places (saved in this browser; see main.js). Until the whole country is drivable, this is the patch
+// of America you haul in.
+export const REGION_KEY = "cascade-haul-region"
+try {
+  const r = JSON.parse(localStorage.getItem(REGION_KEY))
+  if (Array.isArray(r) && r.length === TOWNS.length) r.forEach((t, i) => Object.assign(TOWNS[i], { name: t.name, depot: t.depot, state: t.state }))
+} catch { /* no region saved: Washington */ }
 const LINKS = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [4, 3], [0, 5], [5, 1]]
 
 for (const t of TOWNS) {

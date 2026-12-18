@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
 import { setSurfaceQuality } from "./surfaces.js"
-import { TOWNS, EDGES, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
+import { TOWNS, EDGES, REGION_KEY, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS, TRUCKS, PAINTS, truckSpec } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
@@ -451,46 +451,73 @@ $("btnTowMenu").onclick = () => {
   hud.toast(`Towed to ${TOWNS[ti].name} for ${money(TOW_PRICE)}`)
 }
 
-// New career: pick your home base on the map first.
-let homePick = 0
-function openHomePicker() {
-  const xs = TOWNS.map((t) => t.x), zs = TOWNS.map((t) => t.z), pad = 260
-  const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad
-  const W = 600, H = Math.round((W * (z1 - z0)) / (x1 - x0)), X = (x) => ((x - x0) / (x1 - x0)) * W, Z = (z) => ((z - z0) / (z1 - z0)) * H
-  const roads = EDGES.map((E) => `<polyline points="${E.pts.filter((_, i) => i % 4 === 0).map((p) => `${X(p.x).toFixed(1)},${Z(p.z).toFixed(1)}`).join(" ")}"/>`).join("")
-  const states = [...new Set(TOWNS.map((t) => t.state))]
-  $("homeMap").setAttribute("viewBox", `0 0 ${W} ${H}`)
-  $("homeMap").innerHTML = `<g class="roads">${roads}</g>` + TOWNS.map((t, i) => `<g class="pin" data-home="${i}" transform="translate(${X(t.x).toFixed(1)},${Z(t.z).toFixed(1)})"><circle r="11"/><text y="-17">${t.name}</text></g>`).join("")
-  $("homeList").innerHTML = states.map((st) => `<div class="label">${st}</div>` + TOWNS.map((t, i) => (t.state === st ? `<button data-home="${i}"><b>${t.name}</b><span>${t.depot}</span></button>` : "")).join("")).join("")
-  selectHome(homePick)
+// New career: pick your home base on the US map first. Your region is that town and the five
+// nearest ones; picking a town in another region rebuilds the world around it (a page reload).
+let homePick = 0, US = null, usPick = -1
+const PENDING_KEY = "cascade-haul-pending"
+async function openHomePicker() {
+  US ||= await fetch("data/us-map.json").then((r) => r.json())
+  const T = US.towns
+  if (usPick < 0) usPick = Math.max(0, T.findIndex((t) => t.name === TOWNS[0].name && t.state === TOWNS[0].state))
+  $("homeMap").setAttribute("viewBox", `0 0 ${US.w} ${US.h}`)
+  $("homeMap").innerHTML = US.states.map((st) => `<path class="state" data-state="${st.name}" d="${st.d}"/>`).join("") +
+    `<path class="borders" d="${US.borders}"/><path class="nation" d="${US.nation}"/>` +
+    T.map((t, i) => `<g class="pin" data-us="${i}" transform="translate(${t.x},${t.y})"><circle r="4.5"/><text y="-8">${t.name}</text></g>`).join("")
+  const states = [...new Set(T.map((t) => t.state))].sort()
+  $("homeList").innerHTML = states.map((st) => `<div class="label">${st}</div>` + T.map((t, i) => (t.state === st ? `<button data-us="${i}"><b>${t.name}</b><span>${t.depot}</span></button>` : "")).join("")).join("")
+  selectUS(usPick, true)
   const s = loadSave(); if (s) { $("inName").value ||= s.name || ""; $("inCompany").value ||= s.company || "" }
   $("homePick").hidden = false
 }
-function selectHome(i) {
-  homePick = i
-  for (const el of document.querySelectorAll("[data-home]")) el.classList.toggle("on", +el.dataset.home === i)
-  $("homeInfo").innerHTML = `<b>${TOWNS[i].name}, ${TOWNS[i].state}</b><br>Your garage and first freight board: ${TOWNS[i].depot}`
+function regionFor(i) {
+  // Home plus the five nearest towns, each put in the game slot whose direction from home fits best.
+  const T = US.towns, h = T[i]
+  const near = T.map((t, k) => ({ k, d: Math.hypot(t.x - h.x, t.y - h.y) })).filter((o) => o.k !== i).sort((a, b) => a.d - b.d).slice(0, 5).map((o) => o.k)
+  const slots = [h], used = new Set()
+  for (let j = 1; j < TOWNS.length; j++) {
+    const want = Math.atan2(TOWNS[j].z - TOWNS[0].z, TOWNS[j].x - TOWNS[0].x)
+    let best = -1, bd = 1e9
+    for (const k of near) if (!used.has(k)) { let d = Math.abs(Math.atan2(T[k].y - h.y, T[k].x - h.x) - want); if (d > Math.PI) d = 2 * Math.PI - d; if (d < bd) { bd = d; best = k } }
+    used.add(best); slots.push(T[best])
+  }
+  return slots.map((t) => ({ name: t.name, depot: t.depot, state: t.state }))
 }
-$("homePick").addEventListener("click", (e) => { const b = e.target.closest("[data-home]"); if (b) selectHome(+b.dataset.home) })
+function selectUS(i, scroll) {
+  usPick = i
+  const t = US.towns[i]
+  for (const el of document.querySelectorAll("[data-us]")) el.classList.toggle("on", +el.dataset.us === i)
+  for (const el of document.querySelectorAll("#homeMap .state")) el.classList.toggle("on", el.dataset.state === t.state)
+  const region = regionFor(i).slice(1).map((r) => r.name).join(", ")
+  $("homeInfo").innerHTML = `<b>${t.name}, ${t.state}</b> · your garage: ${t.depot}<br><span>Towns around you: ${region}</span>`
+  if (scroll) document.querySelector(`#homeList [data-us="${i}"]`)?.scrollIntoView({ block: "center" })
+}
+$("homePick").addEventListener("click", (e) => { const b = e.target.closest("[data-us]"); if (b) selectUS(+b.dataset.us, b.tagName !== "BUTTON") })
 $("btnHomeBack").onclick = () => { $("homePick").hidden = true }
 $("btnHomeGo").onclick = () => {
   if (session || hasSave()) { if (!confirm("Start a new career? Your money and deliveries will be reset.")) return }
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
-  $("homePick").hidden = true
-  startGame(false, homePick)
-}
-
-// Title menu: each button with › opens its panel beside the menu; a click elsewhere closes it.
-for (const d of document.querySelectorAll(".mainmenu .drop")) {
-  d.querySelector(".dropbtn").onclick = (e) => {
-    e.stopPropagation()
-    const open = !d.classList.contains("open")
-    for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open")
-    d.classList.toggle("open", open)
+  const region = regionFor(usPick), same = region.every((r, k) => r.name === TOWNS[k].name)
+  if (!same) {
+    // Another part of the country: save the choice and rebuild the world around it.
+    try {
+      localStorage.setItem(REGION_KEY, JSON.stringify(region))
+      localStorage.setItem(PENDING_KEY, JSON.stringify({ name: $("inName").value.trim(), company: $("inCompany").value.trim() }))
+    } catch { /* ignore */ }
+    $("homePick").hidden = true; $("loading").hidden = false
+    location.reload()
+    return
   }
-  d.querySelector(".dropmenu").onclick = (e) => e.stopPropagation()
+  $("homePick").hidden = true
+  startGame(false, 0)
 }
-addEventListener("click", () => { for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open") })
+// After a reload for a new region, the career starts by itself in the new home town.
+function pendingStart() {
+  let p = null
+  try { p = JSON.parse(localStorage.getItem(PENDING_KEY)); localStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
+  if (!p) return
+  $("inName").value = p.name || ""; $("inCompany").value = p.company || ""
+  startGame(false, 0)
+}
 const hasSave = () => !!loadSave()
 const enterGame = () => (session ? resume() : startGame(hasSave(), homePick))
 $("btnQuick").onclick = () => {
@@ -782,7 +809,7 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
 })
-Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).then(() => { $("loading").hidden = true })
+Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).then(() => { $("loading").hidden = true; pendingStart() })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
