@@ -404,6 +404,7 @@ function askConfirm(text) {
 }
 const RESET_Q = "Start a new career? Your money and deliveries will be reset."
 
+let audioActive = true
 let session = false   // a career is running (the title menu was opened with Esc)
 function startGame(fromSave, home = 0) {
   audio.start()
@@ -815,7 +816,9 @@ function frame(now) {
   })
   updateCamera(dt, time)
   updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
-  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer })
+  const soundOn = state.mode !== "title"   // silent in the main menu; the tab being hidden is handled in audio.js
+  if (soundOn !== audioActive) { audioActive = soundOn; audio.setActive(soundOn) }
+  audio.update({ rpm: truck.rpm, throttle: state.mode === "drive" ? truck.throttle : 0, speed: truck.speed, paved: truck.paved, braking: truck.brake > 0 || input.handbrake, loaded: !!truck.trailer, gear: truck.gear })
   if (state.mode !== "title") hud.update(state, truck, gps)
   if (!$("tele").hidden && truck.tele) {
     const T = truck.tele, deg = (x) => ((x * 180) / Math.PI).toFixed(2).padStart(7), kN = (x) => (x / 1000).toFixed(1).padStart(7)
