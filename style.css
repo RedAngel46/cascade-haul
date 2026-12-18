@@ -130,3 +130,22 @@ button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.3
 @keyframes lineup { from { opacity: 0.55; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 #loading .loadtext { font-size: 1.05rem; letter-spacing: 0.08em; color: #8fa0aa; }
 @media (max-width: 760px) { .news, .profile .stats { display: none; } .profile { width: 220px; } .mainmenu { top: 120px; width: 240px; } #loading .lineup img:nth-child(2) { display: none; } }
+
+/* New career: home base picker. */
+#homePick { z-index: 25; }
+.home-card { width: min(980px, 94vw); }
+.home-grid { display: grid; grid-template-columns: 1fr 280px; gap: 18px; align-items: start; }
+#homeMap { width: 100%; max-height: 56vh; border-radius: 14px; background: radial-gradient(ellipse at 40% 40%, #2c4a3a, #18291f); border: 1px solid rgba(255,255,255,0.1); }
+#homeMap .roads polyline { fill: none; stroke: #d9d2bd; stroke-width: 3; stroke-linecap: round; opacity: 0.75; }
+#homeMap .pin { cursor: pointer; }
+#homeMap .pin circle { fill: #1b2630; stroke: #fff; stroke-width: 2.5; }
+#homeMap .pin text { fill: #fff; font: 600 14px system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: rgba(0,0,0,0.7); stroke-width: 3px; }
+#homeMap .pin.on circle { fill: #ff6a4d; r: 13; }
+#homeMap .pin:hover circle { fill: #c8402c; }
+.home-list { display: flex; flex-direction: column; gap: 6px; max-height: 56vh; overflow: auto; }
+.home-list .label { font: 700 0.75rem system-ui, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: #8fa0aa; margin: 4px 2px; }
+.home-list button { text-align: left; background: rgba(255,255,255,0.05); }
+.home-list button span { display: block; font: 500 0.8rem system-ui, sans-serif; color: #a9b7bf; margin-top: 2px; }
+.home-list button.on { border-color: #ff6a4d; background: rgba(255,106,77,0.15); }
+.home-info { color: #c5d1d8; line-height: 1.5; min-height: 3em; }
+@media (max-width: 760px) { .home-grid { grid-template-columns: 1fr; } }

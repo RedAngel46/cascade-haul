@@ -26,10 +26,10 @@ export const CARGO = [
 // sizes are in metres after `scale`, measured from the ground under the middle of the drive axles.
 export const TRUCKS = [
   { id: "aero", name: "Aero Sleeper", blurb: "Modern aerodynamic sleeper · 6.2 m wheelbase", url: "models/source/vnl-2025/aero-sleeper.glb",
-    scale: 1, wb: 6.2, wheelR: 0.553, front: 7.65, half: 1.25, beam: [0.95, 1.15, 7.55], eye: [0.6, 2.6, 4.95], paint: "#c4c9cf",
+    scale: 1, wb: 6.2, wheelR: 0.553, front: 7.65, half: 1.25, beam: [0.95, 1.15, 7.55], eye: [0.55, 2.68, 4.85], paint: "#c4c9cf",
     roles: { sleeper: "paint", metalic_purpura: "accent", morado_ss: "accent", aluminio: "rim", glass122: "glass", llantas: "rubber", plast_drk_01: "dark" }, head: ["Material.002"] },
   { id: "longhood", name: "Long-Hood Sleeper", blurb: "Classic long hood, chrome grille · 5.1 m wheelbase", url: "models/source/peterbilt-579/truck.glb",
-    scale: 1.08, wb: 5.13, wheelR: 0.524, front: 6.22, half: 1.3, beam: [0.95, 0.78, 6.3], eye: [0.5, 2.4, 3.85], paint: "#9c1016",
+    scale: 1.08, wb: 5.13, wheelR: 0.524, front: 6.22, half: 1.3, beam: [0.95, 0.78, 6.3], eye: [0.45, 2.38, 3.83], paint: "#9c1016",
     roles: { body: "paint", chrome: "chrome", silver: "rim", glass: "glass", d_glass: "glass", o_glass: "glass", black_m: "dark" }, head: [] },
 ]
 export const PAINTS = ["#c4c9cf", "#9c1016", "#14315e", "#1d4a2c", "#101214", "#f1f1ee", "#c98a12", "#5a2a9a"]

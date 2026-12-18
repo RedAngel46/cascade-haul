@@ -27,6 +27,7 @@
       <nav class="mainmenu">
         <button id="btnContinue" class="mi primary" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Continue</span></button>
         <button id="btnNew" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New career</span></button>
+        <button id="btnTowMenu" class="mi" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16h11V8H3zM14 11h4l3 3v2h-7zM6 19a1.8 1.8 0 1 0 0-.1M17 19a1.8 1.8 0 1 0 0-.1M14 5l5-2"/></svg><span>Tow to nearest depot ($400)</span></button>
         <div class="sep"></div>
         <button id="btnQuick" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span>Quick job</span></button>
         <button id="btnBoard" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span>Freight board</span></button>
@@ -45,7 +46,7 @@
           <div class="dropmenu">
             <div class="label">Steer with</div>
             <button data-steer="keys">Keyboard<span>Arrow keys or A / D</span></button>
-            <button data-steer="mouse">Mouse and keyboard<span>Move the mouse left and right</span></button>
+            <button data-steer="mouse">Mouse and keyboard<span>Move the mouse left and right · hold the right button to look around</span></button>
           </div>
         </div>
         <div class="drop" id="dropOptions">
@@ -73,6 +74,19 @@
         <div class="dots"></div>
       </aside>
       <div class="controls" id="controlList" hidden></div>
+    </div>
+
+    <div id="homePick" class="overlay" hidden>
+      <div class="card home-card">
+        <div class="brand small-brand">Choose your home base</div>
+        <p class="tag">This is where your career starts: your garage and your first freight board. Pick a town on the map or in the list.</p>
+        <div class="home-grid">
+          <svg id="homeMap"></svg>
+          <div id="homeList" class="home-list"></div>
+        </div>
+        <p id="homeInfo" class="home-info"></p>
+        <div class="buttons"><button id="btnHomeGo" class="primary">Start career here</button><button id="btnHomeBack">Back</button></div>
+      </div>
     </div>
 
     <div id="hud" hidden>

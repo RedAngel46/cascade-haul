@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
 import { setSurfaceQuality } from "./surfaces.js"
-import { TOWNS, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
+import { TOWNS, EDGES, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS, TRUCKS, PAINTS, truckSpec } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
@@ -131,7 +131,7 @@ function yardPose(ti) {
   return { x: Y.cx + Y.ux * 4.5, z: Y.cz + Y.uz * 4.5, heading: Math.atan2(-Y.ux, -Y.uz) }
 }
 
-const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, job: null, showMap: false, cam: 0, lowFuelWarned: false }
+const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, home: 0, job: null, showMap: false, cam: 0, lowFuelWarned: false }
 // Your truck and paint, chosen on the title screen and kept in this browser.
 const PICK_KEY = "cascade-haul-truck"
 const pick = (() => { try { return { id: "aero", paint: null, ...JSON.parse(localStorage.getItem(PICK_KEY)) } } catch { return { id: "aero", paint: null } } })()
@@ -174,7 +174,7 @@ function loadSave() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) } 
 function save() {
   try {
     const j = state.job
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown,
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown, home: state.home,
       odo: truck.odo, fuel: truck.fuel, damage: truck.damage, pos: { x: truck.x, z: truck.z, heading: truck.heading },
       job: j && { from: j.from, to: j.to, cargo: j.cargo.name, dist: j.dist, pay: j.pay, due: j.due, damage0: j.damage0, carried: j.carried || 0 } }))
   } catch { /* private mode: play without saving */ }
@@ -295,9 +295,11 @@ addEventListener("keyup", (e) => { keys.delete(e.code); if (hit("horn", e.code))
 addEventListener("blur", () => { keys.clear(); audio.horn(false) })
 
 let orbitYaw = 0, orbitPitch = 0, zoom = 1, dragging = false, lastDrag = 0
-let steerX = innerWidth * 0.5
+let steerX = innerWidth * 0.5, mouseActive = false
 $("c").addEventListener("pointerdown", (e) => {
   if (e.button !== 0 && e.button !== 2) return
+  // With mouse steering on, the mouse is the wheel: only the right button looks around.
+  if (MOUSE_STEER && state.mode === "drive" && e.button !== 2) return
   dragging = true
   $("c").setPointerCapture(e.pointerId)
 })
@@ -309,7 +311,7 @@ addEventListener("pointermove", (e) => {
     lastDrag = performance.now()
     return
   }
-  if (state.mode === "drive") steerX = e.clientX
+  if (state.mode === "drive") { if (Math.abs(e.clientX - steerX) > 2) mouseActive = true; steerX = e.clientX }
 })
 $("c").addEventListener("contextmenu", (e) => e.preventDefault())
 addEventListener("wheel", (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.2) }, { passive: true })
@@ -321,11 +323,12 @@ function readInput() {
   input.throttle = held("throttle", keys) ? 1 : 0
   input.reverse = held("reverse", keys) ? 1 : 0
   const keySteer = (held("left", keys) ? 1 : 0) - (held("right", keys) ? 1 : 0)
-  // Cursor left of center steers left. A dead zone in the middle keeps the truck straight.
-  // Mouse steering is off: with it on, wherever the cursor happened to rest kept turning the wheel,
-  // so the truck wandered left and right. Set MOUSE_STEER to bring it back.
+  // Cursor left of center steers left. The last thing you used wins: pressing a steering key
+  // hands the wheel to the keyboard until the mouse moves again, so a cursor resting off-centre
+  // never keeps pulling the truck to one side (which made one direction feel stronger).
+  if (keySteer !== 0) mouseActive = false
   let mouse = 0
-  if (MOUSE_STEER && state.mode === "drive") {
+  if (MOUSE_STEER && mouseActive && state.mode === "drive") {
     // Linear: the wheel follows the cursor in a straight line from the centre to near the edges.
     const nx = (steerX / innerWidth) * 2 - 1, ax = Math.abs(nx), dead = 0.03
     if (ax > dead) mouse = -Math.sign(nx) * clamp((ax - dead) / 0.85, 0, 1)
@@ -388,16 +391,17 @@ function prompts(c) {
 
 // --- Menus --------------------------------------------------------------------------------
 
-function startGame(fromSave) {
+let session = false   // a career is running (the title menu was opened with Esc)
+function startGame(fromSave, home = 0) {
   audio.start()
   const s = fromSave && loadSave()
   if (s) {
-    Object.assign(state, { money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown })
+    Object.assign(state, { money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown, home: s.home ?? 0 })
     newTruck(s.lastTown || 0)
     Object.assign(truck, { odo: s.odo || 0, fuel: s.fuel ?? TANK, damage: s.damage || 0 })
   } else {
-    Object.assign(state, { money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, job: null })
-    newTruck(0)
+    Object.assign(state, { money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: home, home, job: null })
+    newTruck(home)
   }
   setTrailer(null)
   state.job = null
@@ -412,6 +416,7 @@ function startGame(fromSave) {
     setTrailer(cargo)
   }
   state.mode = "drive"
+  session = true
   state.snapCam = true
   steerX = innerWidth * 0.5
   $("title").hidden = true
@@ -420,12 +425,58 @@ function startGame(fromSave) {
   else hud.toast(`Welcome to <b>${TOWNS[state.lastTown].name}</b>. You're in the depot yard: press <kbd>${primary("board")}</kbd> for the freight board`, 6000)
   save()
 }
+// Esc while driving opens the main menu (the title screen); Continue there drives on from the same spot.
 function togglePause() {
-  if (state.mode === "drive") { state.mode = "paused"; $("pause").hidden = false; audio.horn(false) }
-  else if (state.mode === "paused") { state.mode = "drive"; $("pause").hidden = true }
+  if (state.mode === "drive") openMainMenu()
 }
-$("btnNew").onclick = () => startGame(false)
-$("btnContinue").onclick = () => startGame(true)
+function openMainMenu() {
+  save(); audio.horn(false)
+  state.mode = "title"
+  $("hud").hidden = true; $("pause").hidden = true
+  $("title").hidden = false
+  refreshTitle()
+}
+function resume() {
+  state.mode = "drive"; state.snapCam = true
+  $("title").hidden = true; $("hud").hidden = false
+}
+$("btnNew").onclick = (e) => { e.stopPropagation(); openHomePicker() }
+$("btnContinue").onclick = () => (session ? resume() : startGame(true))
+$("btnTowMenu").onclick = () => {
+  const ti = townAt(truck.x, truck.z, 1e6)
+  resume(); moveTo(ti)
+  truck.fuel = Math.max(truck.fuel, TANK * 0.25)
+  state.money -= TOW_PRICE; save()
+  hud.toast(`Towed to ${TOWNS[ti].name} for ${money(TOW_PRICE)}`)
+}
+
+// New career: pick your home base on the map first.
+let homePick = 0
+function openHomePicker() {
+  const xs = TOWNS.map((t) => t.x), zs = TOWNS.map((t) => t.z), pad = 260
+  const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad
+  const W = 600, H = Math.round((W * (z1 - z0)) / (x1 - x0)), X = (x) => ((x - x0) / (x1 - x0)) * W, Z = (z) => ((z - z0) / (z1 - z0)) * H
+  const roads = EDGES.map((E) => `<polyline points="${E.pts.filter((_, i) => i % 4 === 0).map((p) => `${X(p.x).toFixed(1)},${Z(p.z).toFixed(1)}`).join(" ")}"/>`).join("")
+  const states = [...new Set(TOWNS.map((t) => t.state))]
+  $("homeMap").setAttribute("viewBox", `0 0 ${W} ${H}`)
+  $("homeMap").innerHTML = `<g class="roads">${roads}</g>` + TOWNS.map((t, i) => `<g class="pin" data-home="${i}" transform="translate(${X(t.x).toFixed(1)},${Z(t.z).toFixed(1)})"><circle r="11"/><text y="-17">${t.name}</text></g>`).join("")
+  $("homeList").innerHTML = states.map((st) => `<div class="label">${st}</div>` + TOWNS.map((t, i) => (t.state === st ? `<button data-home="${i}"><b>${t.name}</b><span>${t.depot}</span></button>` : "")).join("")).join("")
+  selectHome(homePick)
+  $("homePick").hidden = false
+}
+function selectHome(i) {
+  homePick = i
+  for (const el of document.querySelectorAll("[data-home]")) el.classList.toggle("on", +el.dataset.home === i)
+  $("homeInfo").innerHTML = `<b>${TOWNS[i].name}, ${TOWNS[i].state}</b><br>Your garage and first freight board: ${TOWNS[i].depot}`
+}
+$("homePick").addEventListener("click", (e) => { const b = e.target.closest("[data-home]"); if (b) selectHome(+b.dataset.home) })
+$("btnHomeBack").onclick = () => { $("homePick").hidden = true }
+$("btnHomeGo").onclick = () => {
+  if (session || hasSave()) { if (!confirm("Start a new career? Your money and deliveries will be reset.")) return }
+  try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
+  $("homePick").hidden = true
+  startGame(false, homePick)
+}
 
 // Title menu: each button with › opens its panel beside the menu; a click elsewhere closes it.
 for (const d of document.querySelectorAll(".mainmenu .drop")) {
@@ -438,12 +489,13 @@ for (const d of document.querySelectorAll(".mainmenu .drop")) {
   d.querySelector(".dropmenu").onclick = (e) => e.stopPropagation()
 }
 addEventListener("click", () => { for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open") })
-const hasSave = () => { const s = loadSave(); return !!(s && (s.deliveries > 0 || s.job)) }
+const hasSave = () => !!loadSave()
+const enterGame = () => (session ? resume() : startGame(hasSave(), homePick))
 $("btnQuick").onclick = () => {
-  startGame(hasSave())
+  enterGame()
   if (!state.job) { const jobs = makeJobs(state.lastTown); acceptJob(jobs[Math.floor(Math.random() * jobs.length)]) }
 }
-$("btnBoard").onclick = () => { startGame(hasSave()); if (!state.job) openJobs(state.lastTown) }
+$("btnBoard").onclick = () => { enterGame(); if (!state.job) openJobs(state.lastTown) }
 function renderSteer() { for (const b of document.querySelectorAll("[data-steer]")) b.classList.toggle("on", (b.dataset.steer === "mouse") === MOUSE_STEER) }
 $("dropSteer").querySelector(".dropmenu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-steer]"); if (!b) return
@@ -504,18 +556,18 @@ $("btnReset").onclick = () => {
   $("pause").hidden = true
   startGame(false)
 }
-{
+function refreshTitle() {
   const s = loadSave()
-  if (s && (s.deliveries > 0 || s.job)) {
-    $("btnContinue").hidden = false
-    $("btnContinue").querySelector("span").textContent = s.job ? "Continue · job in progress" : "Continue"
-  }
+  $("btnContinue").hidden = !s
+  if (s) $("btnContinue").querySelector("span").textContent = session ? "Resume driving" : s.job ? "Continue · job in progress" : "Continue"
+  $("btnTowMenu").hidden = !session
   // Profile card (top right): what's saved, or a fresh start.
   $("profMoney").textContent = money(s ? s.money : 2500)
   $("profDeliv").textContent = s ? s.deliveries : 0
-  $("profHome").textContent = TOWNS[s ? s.lastTown : 0].name
+  $("profHome").textContent = TOWNS[s ? s.home ?? s.lastTown : 0].name
   $("profName").textContent = s && s.deliveries > 0 ? "Owner-operator" : "New driver"
 }
+refreshTitle()
 function renderProfileTruck() { $("profTruck").textContent = truckSpec(pick.id).name }
 renderProfileTruck()
 // News carousel (bottom right): turns every 6 s, or pick a dot.
@@ -732,6 +784,6 @@ Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).th
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   setTrailer, CARGO, camera, scene, get view() { return view },
-  drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) },
+  drive(seconds, inp, blocked) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, blocked === undefined ? world.blockedAt : blocked) },
   /** Hold the chase camera at an angle (for screenshots and tests). */
   orbit(yaw, pitch = 0, z = 1) { orbitYaw = yaw; orbitPitch = pitch; zoom = z; lastDrag = performance.now() + 1e9 } }

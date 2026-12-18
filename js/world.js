@@ -54,12 +54,12 @@ function natural(x, z) {
 // --- Towns and roads ----------------------------------------------------------
 
 export const TOWNS = [
-  { name: "Morton", x: 0, z: 0, depot: "Morton Timber Co." },
-  { name: "Longview", x: 980, z: -420, depot: "Longview Paper Mill" },
-  { name: "Yakima", x: 1280, z: 430, depot: "Yakima Orchards" },
-  { name: "Aberdeen", x: 600, z: 900, depot: "Aberdeen Harbor Freight" },
-  { name: "Tacoma", x: -820, z: 660, depot: "Tacoma Steel Works" },
-  { name: "Enumclaw", x: -700, z: -880, depot: "Enumclaw Dairy" },
+  { name: "Morton", x: 0, z: 0, depot: "Morton Timber Co.", state: "Washington" },
+  { name: "Longview", x: 980, z: -420, depot: "Longview Paper Mill", state: "Washington" },
+  { name: "Yakima", x: 1280, z: 430, depot: "Yakima Orchards", state: "Washington" },
+  { name: "Aberdeen", x: 600, z: 900, depot: "Aberdeen Harbor Freight", state: "Washington" },
+  { name: "Tacoma", x: -820, z: 660, depot: "Tacoma Steel Works", state: "Washington" },
+  { name: "Enumclaw", x: -700, z: -880, depot: "Enumclaw Dairy", state: "Washington" },
 ]
 const LINKS = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [4, 3], [0, 5], [5, 1]]
 

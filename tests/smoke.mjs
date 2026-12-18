@@ -42,7 +42,7 @@ const sanity = await H(() => {
 for (const [i, j, d, n] of sanity.out) assert.ok(Number.isFinite(d) && d > 500 && d < 6000 && n > 2, `route ${i}->${j}: ${d}`)
 assert.equal(sanity.bad, 0, "ground height must be finite everywhere")
 
-await page.click("#btnNew")
+await page.click("#btnNew"); await page.click("#btnHomeGo")
 await shot("2-yard")
 let s = await H(() => ({ mode: __haul.state.mode, ctx: __haul.context() }))
 assert.equal(s.mode, "drive")
