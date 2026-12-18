@@ -70,14 +70,14 @@ export function stepTruck(t, input, dt, blockedAt) {
   const mass = t.trailer ? 1 + 0.6 * t.trailer.cargo.mass : 1
 
   t.wheel ??= 0
-  // Linear steering: holding a key turns the wheel at one steady rate (1.4 s from centre to full
-  // lock), letting go brings it back at a steady rate too, and the front wheels follow the
-  // wheel straight away. At speed the lock scales down evenly so the turn never asks for more
-  // than ~4.5 m/s² of sideways grip (full lock: a 9 to 11 m turning radius).
-  const wheelRate = input.steer === 0 ? 1.1 : 0.72
+  // Steering (the model Ocean Drive uses, tuned for a semi): the wheel turns toward the key at a
+  // steady rate and comes back when you let go; the front wheels then ease toward the wheel. Lock
+  // shrinks smoothly with speed, lock = max / (1 + (v / 7.5)²), the same curve both ways: about 31°
+  // in a yard, 7.5° at 30 mph, 2° at 65 mph.
+  const wheelRate = input.steer === 0 ? 1.6 : 1.0
   t.wheel += clamp(input.steer - t.wheel, -wheelRate * dt, wheelRate * dt)
-  const maxSteer = Math.min(0.5, Math.atan((4.5 * WB) / Math.max(1, v * v)))
-  t.steer = t.wheel * maxSteer
+  const lock = 0.55 / (1 + (av / 7.5) ** 2)
+  t.steer += (t.wheel * lock - t.steer) * (1 - Math.exp(-dt * 5))
 
   // Pedals.
   let throttle = 0, brake = 0
@@ -150,6 +150,14 @@ export function stepTruck(t, input, dt, blockedAt) {
         t.speed = -nv * 0.15
         break
       }
+    }
+    // A turn that is blocked on its own (the cab corner brushing a post) must not lock the wheel:
+    // if only the new heading is blocked, the truck still turns away from what it touches.
+    if (t.impact && Math.abs(nv) > 0.01) {
+      const turned = wrap(prev.heading + (nv / WB) * Math.tan(t.steer) * dt)
+      const save = { x: t.x, z: t.z, heading: t.heading }
+      t.heading = turned
+      if (hullPoints(t).some(([px, pz]) => blockedAt(px, pz))) Object.assign(t, save)
     }
   }
 
