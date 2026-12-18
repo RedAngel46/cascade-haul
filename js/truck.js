@@ -3,7 +3,7 @@ import * as THREE from "three"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 import { groundAt, clamp, lerp, signTexture } from "./world.js"
 
-export const WB = 6.2        // wheelbase: front axle to the middle of the drive axles
+export const WB = 6.2        // default wheelbase: front axle to the middle of the drive axles
 export const HITCH = 0.35    // fifth wheel ahead of the drive axles
 export const LT = 11.65      // kingpin to the middle of the trailer axles
 export const TANK = 400      // litres
@@ -22,8 +22,21 @@ export const CARGO = [
   { name: "Diesel", trailer: "tanker", rate: 1.5, mass: 0.9, fragile: true },
 ]
 
-export function createTruck(x, z, heading) {
-  return { x, z, heading, y: 0, pitch: 0, roll: 0, speed: 0, steer: 0, wheel: 0, gear: 1, rpm: 650, shift: 0, throttle: 0, brake: 0,
+// The trucks you can choose from. Each is a free CC-BY model (makers in ASSETS.md) with its badges taken off;
+// sizes are in metres after `scale`, measured from the ground under the middle of the drive axles.
+export const TRUCKS = [
+  { id: "aero", name: "Aero Sleeper", blurb: "Modern aerodynamic sleeper · 6.2 m wheelbase", url: "models/source/vnl-2025/aero-sleeper.glb",
+    scale: 1, wb: 6.2, wheelR: 0.553, front: 7.65, half: 1.25, beam: [0.95, 1.15, 7.55], eye: [0.6, 2.6, 4.95], paint: "#c4c9cf",
+    roles: { sleeper: "paint", metalic_purpura: "accent", morado_ss: "accent", aluminio: "rim", glass122: "glass", llantas: "rubber", plast_drk_01: "dark" }, head: ["Material.002"] },
+  { id: "longhood", name: "Long-Hood Sleeper", blurb: "Classic long hood, chrome grille · 5.1 m wheelbase", url: "models/source/peterbilt-579/truck.glb",
+    scale: 1.08, wb: 5.13, wheelR: 0.524, front: 6.22, half: 1.3, beam: [0.95, 0.78, 6.3], eye: [0.5, 2.4, 3.85], paint: "#9c1016",
+    roles: { body: "paint", chrome: "chrome", silver: "rim", glass: "glass", d_glass: "glass", o_glass: "glass", black_m: "dark" }, head: [] },
+]
+export const PAINTS = ["#c4c9cf", "#9c1016", "#14315e", "#1d4a2c", "#101214", "#f1f1ee", "#c98a12", "#5a2a9a"]
+export const truckSpec = (id) => TRUCKS.find((t) => t.id === id) || TRUCKS[0]
+
+export function createTruck(x, z, heading, spec = TRUCKS[0]) {
+  return { x, z, heading, wb: spec.wb, wheelR: spec.wheelR, front: spec.front, half: spec.half, y: 0, pitch: 0, roll: 0, speed: 0, steer: 0, wheel: 0, gear: 1, rpm: 650, shift: 0, throttle: 0, brake: 0,
     fuel: TANK, damage: 0, odo: 0, paved: true, trailer: null, wheelSpin: 0, impact: 0 }
 }
 
@@ -39,7 +52,8 @@ export function attachTrailer(t, cargo) {
 export function hullPoints(t) {
   const pts = []
   const fx = Math.sin(t.heading), fz = Math.cos(t.heading)
-  for (const [f, s] of [[7.65, 1.2], [7.65, -1.2], [4.5, 1.3], [4.5, -1.3], [-1.6, 1.25], [-1.6, -1.25]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
+  const F = t.front || 7.65, H = t.half || 1.25
+  for (const [f, s] of [[F, H - 0.05], [F, 0.05 - H], [F - 3, H], [F - 3, -H], [-1.6, H], [-1.6, -H]]) pts.push([t.x + fx * f + fz * s, t.z + fz * f - fx * s])
   if (t.trailer) {
     const tr = t.trailer, h = hitchOf(t), gx = Math.sin(tr.heading), gz = Math.cos(tr.heading)
     for (const [f, s] of [[0.9, 1.25], [0.9, -1.25], [-7, 1.3], [-7, -1.3], [-15.2, 1.3], [-15.2, -1.3]]) pts.push([h.x + gx * f + gz * s, h.z + gz * f - gx * s])
@@ -51,6 +65,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
 /** Advance the truck by dt. input: { throttle 0..1, reverse 0..1, steer -1..1 (left +), handbrake } */
 export function stepTruck(t, input, dt, blockedAt) {
+  const WB = t.wb || 6.2
   const v = t.speed, av = Math.abs(v)
   const mass = t.trailer ? 1 + t.trailer.cargo.mass : 1
 
@@ -169,7 +184,7 @@ export function stepTruck(t, input, dt, blockedAt) {
     tr.pitch = lerp(tr.pitch, Math.atan2(hy - ay, LT), k)
     void h
   }
-  t.wheelSpin += (nv / 0.553) * dt
+  t.wheelSpin += (nv / (t.wheelR || 0.553)) * dt
 }
 
 // --- Models -------------------------------------------------------------------------
@@ -252,15 +267,10 @@ function gaugeFace() {
   return t
 }
 
-// Material roles in the aero sleeper (a CC-BY Sketchfab model, see ASSETS.md).
-const AERO_ROLE = { sleeper: "paint", metalic_purpura: "accent", morado_ss: "accent", aluminio: "rim", glass122: "glass", llantas: "rubber", plast_drk_01: "dark" }
-
-/** Tractor model. Origin: ground under the middle of the drive axles; +z forward.
- *  The body is the Blender file models/tractor.glb (cabin, hood, engine, transmission, wheels). */
-export function createTruckView(color = "#8e1b1b") {
+/** Truck model from TRUCKS. Origin: ground under the middle of the drive axles; +z forward. */
+export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
   const g = new THREE.Group()
   const spinners = [], steer = [], cabGlass = []
-  void color
 
   // Cab interior: Neon's Interior and SteeringWheel parts, moved in here once the model loads.
   // Only shown in the cab camera. The gauge cluster gets a lit dial face.
@@ -277,7 +287,7 @@ export function createTruckView(color = "#8e1b1b") {
   // (no painted-on panel lines, which made the cab look like planks), mirror chrome,
   // polished aluminium wheels, tinted glass and matte tyres.
   const finish = {
-    paint: new THREE.MeshPhysicalMaterial({ name: "paint", color: "#c4c9cf", metalness: 0.15, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.12 }),
+    paint: new THREE.MeshPhysicalMaterial({ name: "paint", color, metalness: 0.15, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.12 }),
     accent: new THREE.MeshPhysicalMaterial({ name: "accent", color: "#5a2a9a", metalness: 0.3, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.06 }),
     chrome: new THREE.MeshPhysicalMaterial({ name: "chrome", color: "#eef1f4", metalness: 1, roughness: 0.07 }),
     rim: new THREE.MeshPhysicalMaterial({ name: "rim", color: "#dfe3e6", metalness: 1, roughness: 0.17, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
@@ -285,18 +295,21 @@ export function createTruckView(color = "#8e1b1b") {
     dark: new THREE.MeshPhysicalMaterial({ name: "dark", color: "#141619", metalness: 0.25, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 }),
   }
   const shiny = [...Object.values(finish), ...TRAILER_MATS]
-  const ready = new GLTFLoader().loadAsync(new URL("../models/source/vnl-2025/aero-sleeper.glb", import.meta.url).href).then((gltf) => {
+  const ready = new GLTFLoader().loadAsync(new URL("../" + spec.url, import.meta.url).href).then((gltf) => {
+    if (view.disposed) return
+    gltf.scene.scale.setScalar(spec.scale)
+    model = gltf.scene
     gltf.scene.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true
         o.receiveShadow = true
-        // Material names from the Blender file, old (paint, rim, dark) or role-named (Paint, Aluminium, Plastic).
-        const role = AERO_ROLE[o.material.name] || o.material.name.toLowerCase()
+        // Each downloaded model's own material names map to a finish (spec.roles).
+        const role = spec.roles[o.material.name] || o.material.name.toLowerCase()
         const own = finish[role]
         // Some panels of the downloaded model face inward, so keep its double-sided setting.
         if (own) { if (o.material.side === THREE.DoubleSide) own.side = THREE.DoubleSide; o.material = own }
         else if (role === "rubber") Object.assign(o.material, { roughness: 0.93, metalness: 0 })
-        if (o.name.startsWith("Head") || o.material.name === "Material.002") o.material = headMat
+        if (o.name.startsWith("Head") || spec.head.includes(o.material.name)) o.material = headMat
         if (o.name.startsWith("Tail")) o.material = tailMat
       }
       // The cab camera sits behind this glass; its sky reflection would wash out the whole view.
@@ -313,15 +326,16 @@ export function createTruckView(color = "#8e1b1b") {
   })
 
   // Two dipped heads, plus a wide dim fill so the road in front of the bumper is visible.
-  const beams = [-0.95, 0.95].map((x) => {
+  const [bx, by, bz] = spec.beam
+  const beams = [-bx, bx].map((x) => {
     const beam = new THREE.SpotLight("#fff1d4", 0, 78, 0.46, 0.42, 1.15)
-    beam.position.set(x, 1.15, 7.55)                // just ahead of the headlamps
+    beam.position.set(x, by, bz)                    // just ahead of the headlamps
     beam.target.position.set(x * 0.25, -2.5, 46)
     g.add(beam, beam.target)
     return beam
   })
   const fill = new THREE.SpotLight("#e7eef8", 0, 28, 1.15, 0.85, 1.5)
-  fill.position.set(0, 1.3, 7.75)
+  fill.position.set(0, by + 0.15, bz + 0.2)
   fill.target.position.set(0, -0.4, 16)
   g.add(fill, fill.target)
 
@@ -332,7 +346,17 @@ export function createTruckView(color = "#8e1b1b") {
       if (!m.userData.env) { m.needsUpdate = true; m.userData.env = true }
     }
   }
-  const view = { group: g, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv }
+  let model = null
+  const setPaint = (c) => finish.paint.color.set(c)
+  /** Frees the model when you switch trucks (the shared trailer finishes stay). */
+  const dispose = () => {
+    view.disposed = true
+    model?.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); for (const m of [].concat(o.material)) if (!TRAILER_MATS.includes(m)) { for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) m[k]?.dispose(); m.dispose() } } })
+    for (const m of Object.values(finish)) m.dispose()
+    headMat.dispose(); tailMat.dispose(); gaugeMat.map.dispose(); gaugeMat.dispose()
+    for (const l of [...beams, fill]) l.dispose()
+  }
+  const view = { group: g, spec, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv, setPaint, dispose }
   return view
 }
 

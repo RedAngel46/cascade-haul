@@ -13,20 +13,55 @@
   </head>
   <body>
     <canvas id="c"></canvas>
-    <div id="loading">Building the valley…</div>
+    <div id="loading">
+      <div class="brand">CASCADE <span>HAUL</span></div>
+      <div class="lineup"><img src="images/truck-aero.jpg" alt=""><img src="images/truck-longhood.jpg" alt=""></div>
+      <div class="loadtext">Building the valley…</div>
+    </div>
 
-    <div id="title" class="overlay">
-      <div class="card">
+    <div id="title" class="overlay showroom">
+      <div class="brandbar">
         <div class="brand">CASCADE <span>HAUL</span></div>
-        <p class="tag">Haul freight between six towns in a misty Pacific Northwest valley. Pick a job at a depot, drive it across the hills and back the trailer into the bay.</p>
-        <div class="buttons">
-          <button id="btnContinue" class="primary" hidden>Continue</button>
-          <button id="btnNew" class="primary">Start driving</button>
-          <button id="btnKeys">Change keys</button>
-        </div>
-        <div class="controls" id="controlList"></div>
-        <p class="small">Keyboard and mouse on a computer. Your progress saves in this browser.</p>
+        <p class="tag">Haul freight across a misty Pacific Northwest valley.</p>
       </div>
+      <nav class="mainmenu">
+        <button id="btnContinue" class="primary" hidden>Continue</button>
+        <button id="btnNew" class="primary">New career</button>
+      </nav>
+      <div class="menubar">
+        <div class="drop" id="dropTruck">
+          <button class="dropbtn">Truck <i>▴</i></button>
+          <div class="dropmenu wide">
+            <div class="label">Choose your truck</div>
+            <div id="truckList" class="trucks"></div>
+            <div class="label">Paint</div>
+            <div id="paintList" class="paints"></div>
+          </div>
+        </div>
+        <div class="drop" id="dropJobs">
+          <button class="dropbtn">Jobs <i>▴</i></button>
+          <div class="dropmenu">
+            <button id="btnQuick">Quick job<span>Hitch a random load and go</span></button>
+            <button id="btnBoard">Freight board<span>Pick a load at the depot</span></button>
+          </div>
+        </div>
+        <div class="drop" id="dropSteer">
+          <button class="dropbtn">Steering <i>▴</i></button>
+          <div class="dropmenu">
+            <button data-steer="keys">Keyboard</button>
+            <button data-steer="mouse">Mouse and keyboard</button>
+          </div>
+        </div>
+        <div class="drop" id="dropOptions">
+          <button class="dropbtn">Options <i>▴</i></button>
+          <div class="dropmenu">
+            <button id="btnKeys">Change keys</button>
+            <button id="btnMuteTitle">Sound: on</button>
+          </div>
+        </div>
+        <span class="small">Progress saves in this browser.</span>
+      </div>
+      <div class="controls" id="controlList" hidden></div>
     </div>
 
     <div id="hud" hidden>

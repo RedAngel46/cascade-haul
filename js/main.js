@@ -8,7 +8,7 @@ import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
 import { setSurfaceQuality } from "./surfaces.js"
 import { TOWNS, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
-import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS } from "./truck.js"
+import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS, TRUCKS, PAINTS, truckSpec } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
 import { createHud, money, clock } from "./hud.js"
@@ -132,15 +132,42 @@ function yardPose(ti) {
 }
 
 const state = { mode: "title", money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: 0, job: null, showMap: false, cam: 0, lowFuelWarned: false }
-let truck, view = createTruckView(), trailerView = null
+// Your truck and paint, chosen on the title screen and kept in this browser.
+const PICK_KEY = "cascade-haul-truck"
+const pick = (() => { try { return { id: "aero", paint: null, ...JSON.parse(localStorage.getItem(PICK_KEY)) } } catch { return { id: "aero", paint: null } } })()
+let truck, view = createTruckView(truckSpec(pick.id), pick.paint || truckSpec(pick.id).paint), trailerView = null
 scene.add(view.group)
+
+function chooseTruck(id, paint) {
+  const spec = truckSpec(id)
+  if (spec.id !== view.spec.id) {
+    paint = paint || spec.paint
+    scene.remove(view.group); view.dispose()
+    view = createTruckView(spec, paint)
+    scene.add(view.group)
+    if (envRT) view.setEnv(envRT.texture)
+    const { x, z, heading, y } = truck
+    truck = Object.assign(createTruck(x, z, heading, spec), { y })
+  } else if (paint) view.setPaint(paint)
+  Object.assign(pick, { id: spec.id, paint: paint || pick.paint || spec.paint })
+  try { localStorage.setItem(PICK_KEY, JSON.stringify(pick)) } catch { /* ignore */ }
+  renderPicker()
+}
+function renderPicker() {
+  $("truckList").innerHTML = TRUCKS.map((t) => `<button data-truck="${t.id}" class="${t.id === pick.id ? "on" : ""}"><b>${t.name}</b><span>${t.blurb}</span></button>`).join("")
+  const cur = pick.paint || truckSpec(pick.id).paint
+  $("paintList").innerHTML = PAINTS.map((c) => `<button data-paint="${c}" title="${c}" class="${c === cur ? "on" : ""}" style="background:${c}"></button>`).join("")
+}
+$("truckList").onclick = (e) => { const b = e.target.closest("[data-truck]"); if (b) chooseTruck(b.dataset.truck, null) }
+$("paintList").onclick = (e) => { const b = e.target.closest("[data-paint]"); if (b) chooseTruck(pick.id, b.dataset.paint) }
 
 function newTruck(ti) {
   const p = yardPose(ti)
-  truck = createTruck(p.x, p.z, p.heading)
+  truck = createTruck(p.x, p.z, p.heading, view.spec)
   truck.y = groundAt(p.x, p.z).y
 }
 newTruck(0)
+renderPicker()
 
 function loadSave() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) } catch { return null } }
 function save() {
@@ -286,7 +313,9 @@ addEventListener("pointermove", (e) => {
 $("c").addEventListener("contextmenu", (e) => e.preventDefault())
 addEventListener("wheel", (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.2) }, { passive: true })
 
-const MOUSE_STEER = false
+// Steering: keyboard only, or the mouse as well (chosen in the title screen's Steering menu).
+const STEER_KEY = "cascade-haul-steer"
+let MOUSE_STEER = (() => { try { return localStorage.getItem(STEER_KEY) === "mouse" } catch { return false } })()
 function readInput() {
   input.throttle = held("throttle", keys) ? 1 : 0
   input.reverse = held("reverse", keys) ? 1 : 0
@@ -395,6 +424,33 @@ function togglePause() {
 }
 $("btnNew").onclick = () => startGame(false)
 $("btnContinue").onclick = () => startGame(true)
+
+// Title menu bar: each button opens its menu upwards; a click elsewhere closes it.
+for (const d of document.querySelectorAll(".menubar .drop")) {
+  d.querySelector(".dropbtn").onclick = (e) => {
+    e.stopPropagation()
+    const open = !d.classList.contains("open")
+    for (const o of document.querySelectorAll(".menubar .drop.open")) o.classList.remove("open")
+    d.classList.toggle("open", open)
+  }
+  d.querySelector(".dropmenu").onclick = (e) => e.stopPropagation()
+}
+addEventListener("click", () => { for (const o of document.querySelectorAll(".menubar .drop.open")) o.classList.remove("open") })
+const hasSave = () => { const s = loadSave(); return !!(s && (s.deliveries > 0 || s.job)) }
+$("btnQuick").onclick = () => {
+  startGame(hasSave())
+  if (!state.job) { const jobs = makeJobs(state.lastTown); acceptJob(jobs[Math.floor(Math.random() * jobs.length)]) }
+}
+$("btnBoard").onclick = () => { startGame(hasSave()); if (!state.job) openJobs(state.lastTown) }
+function renderSteer() { for (const b of document.querySelectorAll("[data-steer]")) b.classList.toggle("on", (b.dataset.steer === "mouse") === MOUSE_STEER) }
+$("dropSteer").querySelector(".dropmenu").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-steer]"); if (!b) return
+  MOUSE_STEER = b.dataset.steer === "mouse"
+  try { localStorage.setItem(STEER_KEY, b.dataset.steer) } catch { /* ignore */ }
+  renderSteer()
+})
+renderSteer()
+$("btnMuteTitle").onclick = () => { const off = audio.toggleMute(); $("btnMuteTitle").textContent = $("btnMute").textContent = off ? "Sound: off" : "Sound: on" }
 $("btnResume").onclick = togglePause
 $("btnTow").onclick = () => {
   const ti = townAt(truck.x, truck.z, 1e6)
@@ -405,7 +461,7 @@ $("btnTow").onclick = () => {
   togglePause()
   hud.toast(`Towed to ${TOWNS[ti].name} for ${money(TOW_PRICE)}`)
 }
-$("btnMute").onclick = () => { $("btnMute").textContent = audio.toggleMute() ? "Sound: off" : "Sound: on" }
+$("btnMute").onclick = () => { $("btnMute").textContent = $("btnMuteTitle").textContent = audio.toggleMute() ? "Sound: off" : "Sound: on" }
 $("btnKeys").onclick = openKeys
 $("btnKeysPause").onclick = openKeys
 $("btnKeysDone").onclick = closeKeys
@@ -563,8 +619,9 @@ function updateCamera(dt, time) {
     camera.lookAt(v1.x, v1.y + 1.2, v1.z)
   } else if (state.cam === 1) {
     view.group.updateMatrixWorld()
-    const eye = view.group.localToWorld(v1.set(0.6, 2.6, 4.95))
-    const look = view.group.localToWorld(v2.set(0.6 + Math.sin(orbitYaw) * Math.cos(orbitPitch), 2.6 - 0.2 + Math.sin(orbitPitch), 4.95 + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
+    const [ex, ey, ez] = view.spec.eye
+    const eye = view.group.localToWorld(v1.set(ex, ey, ez))
+    const look = view.group.localToWorld(v2.set(ex + Math.sin(orbitYaw) * Math.cos(orbitPitch), ey - 0.2 + Math.sin(orbitPitch), ez + Math.cos(orbitYaw) * Math.cos(orbitPitch)))
     camera.position.copy(eye)
     camera.up.set(0, 1, 0).applyQuaternion(view.group.quaternion)
     camera.lookAt(look)
