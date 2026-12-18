@@ -15,7 +15,7 @@ import { createHud, money, clock } from "./hud.js"
 import { createClouds, createHorizonSampler, fogParams, fogSunDir, fogSunColor } from "./atmosphere.js"
 import { ACTIONS, loadBinds, resetBinds, held, hit, label, primary, codes, setSlot } from "./binds.js"
 
-const SAVE_KEY = "cascade-haul-v1", FUEL_PRICE = 1.8, REPAIR_PRICE = 35, TOW_PRICE = 400
+const SAVE_KEY = "cascade-haul-v1", FUEL_PRICE = 3.8 / 3.785,  /* $3.80 a US gallon */ REPAIR_PRICE = 35, TOW_PRICE = 400
 const $ = (id) => document.getElementById(id)
 
 // --- Renderer, scene, sky ------------------------------------------------------------
@@ -363,7 +363,7 @@ function act(key) {
     if (litres < 1) return hud.toast("The tank is full", 1500)
     truck.fuel = TANK; state.money -= cost; state.lowFuelWarned = false; save()
     audio.chime([700, 700], 0.15)
-    return hud.toast(`Filled up ${Math.round(litres)} L for ${money(cost)}`)
+    return hud.toast(`Filled up ${Math.round(litres / 3.785)} gal for ${money(cost)}`)
   }
   if (key === "R" && c.inYard && truck.damage >= 1) {
     const cost = Math.round(truck.damage) * REPAIR_PRICE

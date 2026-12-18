@@ -54,12 +54,12 @@ function natural(x, z) {
 // --- Towns and roads ----------------------------------------------------------
 
 export const TOWNS = [
-  { name: "Pinecrest", x: 0, z: 0, depot: "Pinecrest Timber Co." },
-  { name: "Riverbend", x: 980, z: -420, depot: "Riverbend Paper Mill" },
-  { name: "Fernridge", x: 1280, z: 430, depot: "Fernridge Orchards" },
-  { name: "Millport", x: 600, z: 900, depot: "Millport Harbor Freight" },
-  { name: "Granite Pass", x: -820, z: 660, depot: "Granite Steel Works" },
-  { name: "Cedar Hollow", x: -700, z: -880, depot: "Cedar Hollow Dairy" },
+  { name: "Morton", x: 0, z: 0, depot: "Morton Timber Co." },
+  { name: "Longview", x: 980, z: -420, depot: "Longview Paper Mill" },
+  { name: "Yakima", x: 1280, z: 430, depot: "Yakima Orchards" },
+  { name: "Aberdeen", x: 600, z: 900, depot: "Aberdeen Harbor Freight" },
+  { name: "Tacoma", x: -820, z: 660, depot: "Tacoma Steel Works" },
+  { name: "Enumclaw", x: -700, z: -880, depot: "Enumclaw Dairy" },
 ]
 const LINKS = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [4, 3], [0, 5], [5, 1]]
 
@@ -662,7 +662,7 @@ export function buildWorld(scene, opts = {}) {
     for (const r of t.roads) {
       const E = EDGES[r.e], dir = r.atStart ? 1 : -1, s = r.atStart ? HUB_R + 30 : E.len - HUB_R - 30
       const p = edgePoint(r.e, s), fx = p.tx * dir, fz = p.tz * dir
-      const sign = roadSign([{ text: TOWNS[r.to].name, size: 60 }, { text: `${(E.len / 1000).toFixed(1)} km  →`, size: 50 }])
+      const sign = roadSign([{ text: TOWNS[r.to].name, size: 60 }, { text: `${(E.len / 1609.34).toFixed(1)} mi  →`, size: 50 }])
       // Boards stand just off the shoulder, so they never overhang the road.
       const off = ROAD_HALF + 1.8 + 6.5 / 2
       sign.position.set(p.x - fz * off, p.y, p.z + fx * off)

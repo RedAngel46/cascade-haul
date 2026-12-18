@@ -6,7 +6,7 @@ import { primary } from "./binds.js"
 const $ = (id) => document.getElementById(id)
 const W2M = 1024 / SIZE
 const toMap = (x, z) => [(x + HALF) * W2M, (z + HALF) * W2M]
-export const money = (n) => (n < 0 ? "−€" : "€") + Math.abs(Math.round(n)).toLocaleString("en-US")
+export const money = (n) => (n < 0 ? "−$" : "$") + Math.abs(Math.round(n)).toLocaleString("en-US")
 export const clock = (min) => { const m = Math.floor(min) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}` }
 
 export function createHud(world) {
@@ -104,16 +104,16 @@ export function createHud(world) {
   function drawGauge(t) {
     const W = gc.width, H = gc.height, cx = W * 0.32, cy = H * 0.62, r = H * 0.5
     gg.clearRect(0, 0, W, H)
-    const a0 = Math.PI * 0.8, a1 = Math.PI * 2.2, kmh = Math.abs(t.speed) * 3.6
+    const a0 = Math.PI * 0.8, a1 = Math.PI * 2.2, mph = Math.abs(t.speed) * 2.23694
     gg.lineCap = "round"
     gg.strokeStyle = "rgba(255,255,255,0.15)"; gg.lineWidth = 10
     gg.beginPath(); gg.arc(cx, cy, r, a0, a1); gg.stroke()
-    gg.strokeStyle = kmh > 100 ? "#ff6a4d" : "#ffcf3d"
-    gg.beginPath(); gg.arc(cx, cy, r, a0, a0 + (a1 - a0) * clamp(kmh / 120, 0, 1)); gg.stroke()
+    gg.strokeStyle = mph > 65 ? "#ff6a4d" : "#ffcf3d"
+    gg.beginPath(); gg.arc(cx, cy, r, a0, a0 + (a1 - a0) * clamp(mph / 80, 0, 1)); gg.stroke()
     gg.fillStyle = "rgba(255,255,255,0.6)"; gg.font = `${H * 0.07}px system-ui`; gg.textAlign = "center"; gg.textBaseline = "middle"
-    for (let v = 0; v <= 120; v += 20) { const a = a0 + (a1 - a0) * (v / 120); gg.fillText(v, cx + Math.cos(a) * (r - H * 0.13), cy + Math.sin(a) * (r - H * 0.13)) }
-    gg.fillStyle = "#fff"; gg.font = `600 ${H * 0.24}px system-ui`; gg.fillText(Math.round(kmh), cx, cy - H * 0.02)
-    gg.font = `${H * 0.07}px system-ui`; gg.fillStyle = "rgba(255,255,255,0.65)"; gg.fillText("km/h", cx, cy + H * 0.15)
+    for (let v = 0; v <= 80; v += 10) { const a = a0 + (a1 - a0) * (v / 80); gg.fillText(v, cx + Math.cos(a) * (r - H * 0.13), cy + Math.sin(a) * (r - H * 0.13)) }
+    gg.fillStyle = "#fff"; gg.font = `600 ${H * 0.24}px system-ui`; gg.fillText(Math.round(mph), cx, cy - H * 0.02)
+    gg.font = `${H * 0.07}px system-ui`; gg.fillStyle = "rgba(255,255,255,0.65)"; gg.fillText("mph", cx, cy + H * 0.15)
     // Right column: gear, rpm, fuel, damage.
     const x = W * 0.66, bw = W * 0.3
     const gear = t.speed < -0.1 || t.throttle < 0 ? "R" : Math.abs(t.speed) < 0.1 && t.throttle === 0 ? "N" : "A" + t.gear
@@ -140,7 +140,7 @@ export function createHud(world) {
   function showJobs(town, jobs, onPick, onClose) {
     const el = $("jobs")
     el.innerHTML = `<h2>${town.depot}</h2><p class="sub">Freight board · ${town.name}</p>` +
-      jobs.map((j, i) => `<button class="job" data-i="${i}"><span class="key">${i + 1}</span><span class="what"><b>${j.cargo.name}</b>${j.cargo.fragile ? ' <em>fragile</em>' : ""}<br><small>to ${TOWNS[j.to].name} · ${(j.dist / 1000).toFixed(1)} km · due ${clock(j.due)}</small></span><span class="pay">${money(j.pay)}</span></button>`).join("") +
+      jobs.map((j, i) => `<button class="job" data-i="${i}"><span class="key">${i + 1}</span><span class="what"><b>${j.cargo.name}</b>${j.cargo.fragile ? ' <em>fragile</em>' : ""}<br><small>to ${TOWNS[j.to].name} · ${(j.dist / 1609.34).toFixed(1)} mi · due ${clock(j.due)}</small></span><span class="pay">${money(j.pay)}</span></button>`).join("") +
       `<button class="close">Esc · Not now</button>`
     el.classList.add("show")
     el.querySelectorAll(".job").forEach((b) => (b.onclick = () => onPick(jobs[+b.dataset.i])))
@@ -164,7 +164,7 @@ export function createHud(world) {
     $("clock").textContent = `Day ${Math.floor(state.minutes / 1440) + 1} · ${clock(state.minutes)}`
     const j = state.job
     $("job").innerHTML = j
-      ? `<div class="label">Delivering</div><b>${j.cargo.name}</b> → ${TOWNS[j.to].name}<br><span>${gps ? (gps.dist / 1000).toFixed(1) : "–"} km left · due ${clock(j.due)}${state.minutes > j.due ? ' <em class="late">late</em>' : ""}</span>` +
+      ? `<div class="label">Delivering</div><b>${j.cargo.name}</b> → ${TOWNS[j.to].name}<br><span>${gps ? (gps.dist / 1609.34).toFixed(1) : "–"} mi left · due ${clock(j.due)}${state.minutes > j.due ? ' <em class="late">late</em>' : ""}</span>` +
         (gps && gps.inTown >= 0 && gps.inTown !== j.to ? `<div class="next">Take the road to <b>${TOWNS[gps.next].name}</b></div>` : "")
       : `<div class="label">No cargo</div>Find a depot (blue beam) and press <kbd>${primary("board")}</kbd> in its yard`
   }
