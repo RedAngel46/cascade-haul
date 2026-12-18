@@ -69,14 +69,15 @@ export function stepTruck(t, input, dt, blockedAt) {
   const v = t.speed, av = Math.abs(v)
   const mass = t.trailer ? 1 + 0.6 * t.trailer.cargo.mass : 1
 
-  // Steering like a real wheel: holding a key turns the wheel gradually (about 1.2 s to full lock),
-  // releasing lets it unwind. Lock is limited so the turn never asks for more than ~1.9 m/s² of
-  // sideways grip, which is what keeps a 40-tonne rig from swerving lane to lane at highway speed.
   t.wheel ??= 0
-  const wheelRate = input.steer === 0 ? 1.4 : Math.sign(input.steer) !== Math.sign(t.wheel) && t.wheel !== 0 ? 1.8 : 0.55 + 0.35 * Math.max(0, 1 - Math.abs(v) / 8)
+  // Linear steering: holding a key turns the wheel at one steady rate (1.4 s from centre to full
+  // lock), letting go brings it back at a steady rate too, and the front wheels follow the
+  // wheel straight away. At speed the lock scales down evenly so the turn never asks for more
+  // than ~2 m/s² of sideways grip.
+  const wheelRate = input.steer === 0 ? 1.1 : 0.72
   t.wheel += clamp(input.steer - t.wheel, -wheelRate * dt, wheelRate * dt)
-  const maxSteer = Math.min(0.62, Math.atan((1.9 * WB) / Math.max(1, v * v)))
-  t.steer += clamp(t.wheel * maxSteer - t.steer, -0.7 * dt, 0.7 * dt)
+  const maxSteer = Math.min(0.62, Math.atan((2.0 * WB) / Math.max(1, v * v)))
+  t.steer = t.wheel * maxSteer
 
   // Pedals.
   let throttle = 0, brake = 0

@@ -326,8 +326,9 @@ function readInput() {
   // so the truck wandered left and right. Set MOUSE_STEER to bring it back.
   let mouse = 0
   if (MOUSE_STEER && state.mode === "drive") {
-    const nx = (steerX / innerWidth) * 2 - 1, ax = Math.abs(nx), dead = 0.07
-    if (ax > dead) mouse = -Math.sign(nx) * clamp((ax - dead) / 0.7, 0, 1)
+    // Linear: the wheel follows the cursor in a straight line from the centre to near the edges.
+    const nx = (steerX / innerWidth) * 2 - 1, ax = Math.abs(nx), dead = 0.03
+    if (ax > dead) mouse = -Math.sign(nx) * clamp((ax - dead) / 0.85, 0, 1)
   }
   input.steer = keySteer !== 0 ? keySteer : mouse
   input.handbrake = held("brake", keys)
@@ -730,7 +731,7 @@ Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).th
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
 window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
-  setTrailer, CARGO,
+  setTrailer, CARGO, camera, scene, get view() { return view },
   drive(seconds, inp) { for (let i = 0; i < seconds * 60; i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / 60, world.blockedAt) },
   /** Hold the chase camera at an angle (for screenshots and tests). */
   orbit(yaw, pitch = 0, z = 1) { orbitYaw = yaw; orbitPitch = pitch; zoom = z; lastDrag = performance.now() + 1e9 } }
