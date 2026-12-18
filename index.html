@@ -25,12 +25,14 @@
         <p class="tag">Haul freight across a misty Pacific Northwest valley.</p>
       </div>
       <nav class="mainmenu">
-        <button id="btnContinue" class="primary" hidden>Continue</button>
-        <button id="btnNew" class="primary">New career</button>
-      </nav>
-      <div class="menubar">
+        <button id="btnContinue" class="mi primary" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Continue</span></button>
+        <button id="btnNew" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New career</span></button>
+        <div class="sep"></div>
+        <button id="btnQuick" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span>Quick job</span></button>
+        <button id="btnBoard" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span>Freight board</span></button>
+        <div class="sep"></div>
         <div class="drop" id="dropTruck">
-          <button class="dropbtn">Truck <i>▴</i></button>
+          <button class="mi dropbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10v9H3zM13 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>Truck &amp; paint</span><i>›</i></button>
           <div class="dropmenu wide">
             <div class="label">Choose your truck</div>
             <div id="truckList" class="trucks"></div>
@@ -38,29 +40,38 @@
             <div id="paintList" class="paints"></div>
           </div>
         </div>
-        <div class="drop" id="dropJobs">
-          <button class="dropbtn">Jobs <i>▴</i></button>
-          <div class="dropmenu">
-            <button id="btnQuick">Quick job<span>Hitch a random load and go</span></button>
-            <button id="btnBoard">Freight board<span>Pick a load at the depot</span></button>
-          </div>
-        </div>
         <div class="drop" id="dropSteer">
-          <button class="dropbtn">Steering <i>▴</i></button>
+          <button class="mi dropbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M4.5 10.5h5.5M14 10.5h5.5M12 14v6"/></svg><span>Steering</span><i>›</i></button>
           <div class="dropmenu">
-            <button data-steer="keys">Keyboard</button>
-            <button data-steer="mouse">Mouse and keyboard</button>
+            <div class="label">Steer with</div>
+            <button data-steer="keys">Keyboard<span>Arrow keys or A / D</span></button>
+            <button data-steer="mouse">Mouse and keyboard<span>Move the mouse left and right</span></button>
           </div>
         </div>
         <div class="drop" id="dropOptions">
-          <button class="dropbtn">Options <i>▴</i></button>
+          <button class="mi dropbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg><span>Options</span><i>›</i></button>
           <div class="dropmenu">
-            <button id="btnKeys">Change keys</button>
+            <div class="label">Options</div>
+            <button id="btnKeys">Change keys<span>Set your own controls</span></button>
             <button id="btnMuteTitle">Sound: on</button>
           </div>
         </div>
-        <span class="small">Progress saves in this browser.</span>
-      </div>
+      </nav>
+      <aside class="profile" id="profile">
+        <div class="avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10v9H3zM13 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></div>
+        <div class="who"><b id="profName">New driver</b><span id="profTruck"></span></div>
+        <div class="stats"><div><small>Balance</small><b id="profMoney">$2,500</b></div><div><small>Deliveries</small><b id="profDeliv">0</b></div><div><small>Home</small><b id="profHome">Pinecrest</b></div></div>
+      </aside>
+      <div class="version"><span id="saveNote">Progress saves in this browser.</span><br>Cascade Haul · version 0.9 · December 2026</div>
+      <aside class="news" id="news">
+        <div class="newsTrack">
+          <article><small>New</small><b>Four-lane highways</b><p>Two lanes each way, paved shoulders and two-lane roundabouts.</p></article>
+          <article><small>New</small><b>Long-hood sleeper</b><p>A classic long-hood truck with a chrome grille joins the aero sleeper.</p></article>
+          <article><small>Tip</small><b>Steadier steering</b><p>The wheel turns gently at speed. Choose mouse steering under Steering.</p></article>
+          <article><small>Coming</small><b>More trucks and garages</b><p>More American trucks, your own garages and a dealer are on the way.</p></article>
+        </div>
+        <div class="dots"></div>
+      </aside>
       <div class="controls" id="controlList" hidden></div>
     </div>
 

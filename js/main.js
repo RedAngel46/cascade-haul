@@ -152,6 +152,7 @@ function chooseTruck(id, paint) {
   Object.assign(pick, { id: spec.id, paint: paint || pick.paint || spec.paint })
   try { localStorage.setItem(PICK_KEY, JSON.stringify(pick)) } catch { /* ignore */ }
   renderPicker()
+  if (typeof renderProfileTruck === "function") renderProfileTruck()
 }
 function renderPicker() {
   $("truckList").innerHTML = TRUCKS.map((t) => `<button data-truck="${t.id}" class="${t.id === pick.id ? "on" : ""}"><b>${t.name}</b><span>${t.blurb}</span></button>`).join("")
@@ -425,17 +426,17 @@ function togglePause() {
 $("btnNew").onclick = () => startGame(false)
 $("btnContinue").onclick = () => startGame(true)
 
-// Title menu bar: each button opens its menu upwards; a click elsewhere closes it.
-for (const d of document.querySelectorAll(".menubar .drop")) {
+// Title menu: each button with › opens its panel beside the menu; a click elsewhere closes it.
+for (const d of document.querySelectorAll(".mainmenu .drop")) {
   d.querySelector(".dropbtn").onclick = (e) => {
     e.stopPropagation()
     const open = !d.classList.contains("open")
-    for (const o of document.querySelectorAll(".menubar .drop.open")) o.classList.remove("open")
+    for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open")
     d.classList.toggle("open", open)
   }
   d.querySelector(".dropmenu").onclick = (e) => e.stopPropagation()
 }
-addEventListener("click", () => { for (const o of document.querySelectorAll(".menubar .drop.open")) o.classList.remove("open") })
+addEventListener("click", () => { for (const o of document.querySelectorAll(".mainmenu .drop.open")) o.classList.remove("open") })
 const hasSave = () => { const s = loadSave(); return !!(s && (s.deliveries > 0 || s.job)) }
 $("btnQuick").onclick = () => {
   startGame(hasSave())
@@ -504,7 +505,27 @@ $("btnReset").onclick = () => {
 }
 {
   const s = loadSave()
-  if (s && (s.deliveries > 0 || s.job)) { $("btnContinue").hidden = false; $("btnContinue").textContent = `Continue · ${money(s.money)} · ${s.deliveries} deliveries${s.job ? " · job in progress" : ""}` }
+  if (s && (s.deliveries > 0 || s.job)) {
+    $("btnContinue").hidden = false
+    $("btnContinue").querySelector("span").textContent = s.job ? "Continue · job in progress" : "Continue"
+  }
+  // Profile card (top right): what's saved, or a fresh start.
+  $("profMoney").textContent = money(s ? s.money : 2500)
+  $("profDeliv").textContent = s ? s.deliveries : 0
+  $("profHome").textContent = TOWNS[s ? s.lastTown : 0].name
+  $("profName").textContent = s && s.deliveries > 0 ? "Owner-operator" : "New driver"
+}
+function renderProfileTruck() { $("profTruck").textContent = truckSpec(pick.id).name }
+renderProfileTruck()
+// News carousel (bottom right): turns every 6 s, or pick a dot.
+{
+  const track = document.querySelector(".newsTrack"), dots = document.querySelector("#news .dots"), n = track.children.length
+  let at = 0
+  const show = (i) => { at = (i + n) % n; track.style.transform = `translateX(${-100 * at}%)`; [...dots.children].forEach((d, k) => d.classList.toggle("on", k === at)) }
+  dots.innerHTML = Array.from({ length: n }, (_, i) => `<button aria-label="News ${i + 1}" data-i="${i}"></button>`).join("")
+  dots.onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) show(+b.dataset.i) }
+  setInterval(() => { if (state.mode === "title") show(at + 1) }, 6000)
+  show(0)
 }
 
 // --- Sun, sky and lights --------------------------------------------------------------------
@@ -596,9 +617,13 @@ function updateCamera(dt, time) {
   for (const m of view.cabGlass) m.visible = !cabView
   camera.up.copy(UP)
   if (state.mode === "title") {
-    const a = time * 0.06
-    camera.position.set(t.x + Math.cos(a) * 22, t.y + 6.5, t.z + Math.sin(a) * 22)
-    camera.lookAt(t.x + fx * 3, t.y + 2.2, t.z + fz * 3)
+    // Showroom: the truck fills the middle of the screen, seen from its front three-quarter, swaying
+    // slowly from side to side; the aim is nudged left so the truck sits clear of the menu.
+    const a = t.heading + 0.75 * Math.sin(time * 0.07), cx = t.x + fx * 3.2, cz = t.z + fz * 3.2
+    const px = cx + Math.sin(a) * 15, pz = cz + Math.cos(a) * 15
+    const rx = -Math.cos(a), rz = Math.sin(a)
+    camera.position.set(px, t.y + 3.4, pz)
+    camera.lookAt(cx + rx * 3.6, t.y + 1.9, cz + rz * 3.6)
     return
   }
   if (!dragging && performance.now() - lastDrag > 1800) { orbitYaw *= Math.exp(-dt * 1.2); orbitPitch *= Math.exp(-dt * 1.2) }
