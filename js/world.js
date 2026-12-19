@@ -196,6 +196,11 @@ TOWNS.forEach((t, ti) => {
   { const b = t.bay; t.bay2 = { ...b, cx: b.cx - b.uz * 12 - b.ux * 9, cz: b.cz + b.ux * 12 - b.uz * 9 } }
   t.warehouse = rect(t, depotA, HUB_R + 56 + 11, 10, 24)
   t.fuel = rect(t, fuelA, HUB_R + 15, 14, 15)
+  // Truck Center: workshop in every town, dealer in every other town. The front is the apron you stop on.
+  const svcA = biggestGap([...t.roads.map((r) => r.angle), depotA, fuelA])
+  t.service = rect(t, svcA, HUB_R + 20, 20, 14)
+  t.serviceShop = rect(t, svcA, HUB_R + 20 + 13, 7, 13)
+  t.dealer = ti % 2 === 0
 })
 
 export function townAt(x, z, radius = 140) {
@@ -273,7 +278,7 @@ export const heights = new Float32Array(N * N)
     // Depot yards and fuel pads are slabs at town height + 0.3. The ground under and around them is
     // raised to just below the slab (fully within PAD_FLAT m of its edge, eased out over PAD_EASE m),
     // so the slab edge meets the ground instead of standing on a 0.6 m step. Never above a road.
-    for (const t of TOWNS) for (const R of [t.yard, t.fuel]) {
+    for (const t of TOWNS) for (const R of [t.yard, t.fuel, t.service]) {
       const dx = x - R.cx, dz = z - R.cz, u = Math.abs(dx * R.ux + dz * R.uz) - R.hu, v = Math.abs(-dx * R.uz + dz * R.ux) - R.hv
       const out = Math.hypot(Math.max(u, 0), Math.max(v, 0))
       if (out < PAD_FLAT + PAD_EASE) {
@@ -308,6 +313,7 @@ export function groundAt(x, z) {
     if (d2 < HUB_R * HUB_R) return { y: t.y + 0.32, paved: true, src: "hub" }
     if (inRect(t.yard, x, z)) return { y: t.y + 0.3, paved: true, src: "yard" }
     if (inRect(t.fuel, x, z)) return { y: t.y + 0.3, paved: true, src: "fuel" }
+    if (inRect(t.service, x, z)) return { y: t.y + 0.3, paved: true, src: "service" }
   }
   const S = siteAt(x, z)
   if (S) return { y: siteY(S, x, z), paved: true, src: S.kind }
@@ -684,7 +690,7 @@ export function buildWorld(scene, opts = {}) {
       const E = EDGES[rd.e], p = edgePoint(rd.e, rd.atStart ? 36 : E.len - 36), out = rd.atStart ? 1 : -1
       return { x: p.x, z: p.z, tx: p.tx * out, tz: p.tz * out, half: ROAD_HALF, road: true }
     })
-    for (const [R, half] of [[t.yard, 12], [t.fuel, 10]]) mouths.push({ x: R.cx, z: R.cz, tx: R.ux, tz: R.uz, half, road: false })
+    for (const [R, half] of [[t.yard, 12], [t.fuel, 10], [t.service, 10]]) mouths.push({ x: R.cx, z: R.cz, tx: R.ux, tz: R.uz, half, road: false })
     const ra = roundabout(t, mouths, HUB_R, signTexture)
     scene.add(ra.group)
     for (const o of ra.solids) addObstacle(o)
@@ -752,6 +758,33 @@ export function buildWorld(scene, opts = {}) {
     depotSign.rotation.y = Math.atan2(-Y.ux, -Y.uz)
     scene.add(depotSign)
 
+    // Truck Center: apron, workshop hall with two open bays, and a sign.
+    {
+      const R = t.service, S = t.serviceShop
+      const apron = new THREE.Mesh(new THREE.PlaneGeometry(R.hu * 2, R.hv * 2).rotateX(-Math.PI / 2), yardMat)
+      apron.position.set(R.cx, t.y + 0.3, R.cz); apron.rotation.y = -R.angle; apron.receiveShadow = true
+      scene.add(apron)
+      const front = canvasTex(512, 256, (g, w, h) => {
+        g.fillStyle = "#d9d6cf"; g.fillRect(0, 0, w, h)
+        g.fillStyle = t.dealer ? "#a3271f" : "#2b4f6e"; g.fillRect(0, 0, w, h * 0.24)
+        g.fillStyle = "#fff"; g.font = "bold 28px Arial"; g.textAlign = "center"; g.fillText(t.dealer ? "TRUCK CENTER · SALES & SERVICE" : "TRUCK SERVICE", w / 2, h * 0.17)
+        for (const x of [0.1, 0.55]) {
+          g.fillStyle = "#1b1d20"; g.fillRect(w * x, h * 0.36, w * 0.35, h * 0.64)
+          g.fillStyle = "#ffd23d"; g.fillRect(w * x - 6, h * 0.36, 6, h * 0.64); g.fillRect(w * (x + 0.35), h * 0.36, 6, h * 0.64)
+        }
+      })
+      const wall = new THREE.MeshStandardMaterial({ color: "#d9d6cf", roughness: 0.85 })
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(S.hu * 2, 8, S.hv * 2), [wall, new THREE.MeshStandardMaterial({ map: front, roughness: 0.8 }), flatRoof, wall, wall, wall])
+      hall.position.set(S.cx, t.y + 4.3, S.cz); hall.rotation.y = -S.angle
+      hall.castShadow = hall.receiveShadow = true
+      scene.add(hall)
+      addObstacle({ x: S.cx, z: S.cz, ux: S.ux, uz: S.uz, hu: S.hu, hv: S.hv })
+      const sign = roadSign([{ text: t.dealer ? "Truck Center" : "Truck Service", size: 44 }, { text: t.dealer ? "Sales · Repair · Upgrades" : "Repair · Upgrades", size: 30 }], t.dealer ? "#a3271f" : "#2b4f6e", "#fff", 7)
+      sign.position.set(R.cx - R.uz * (R.hv + 2) - R.ux * (R.hu - 4), t.y + 0.3, R.cz + R.ux * (R.hv + 2) - R.uz * (R.hu - 4))
+      sign.rotation.y = Math.atan2(-R.ux, -R.uz)
+      scene.add(sign)
+    }
+
     // Fuel station.
     const F = t.fuel
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(F.hu * 2, F.hv * 2).rotateX(-Math.PI / 2), padMat)
@@ -785,7 +818,7 @@ export function buildWorld(scene, opts = {}) {
         if (rnd() < 0.18) continue
         const road = nearestRoad(x, z, 40)
         if (road && road.d < ROAD_HALF + 4 + rad) continue
-        if ([t.yard, t.fuel, t.warehouse].some((r) => inRect(r, x, z, rad + 5))) continue
+        if ([t.yard, t.fuel, t.warehouse, t.service].some((r) => inRect(r, x, z, rad + 5))) continue
         if (placed.some((p) => Math.hypot(p[0] - x, p[1] - z) < p[2] + rad + 3)) continue
         if (terrainAt(x, z) < WATER + 1) continue
         placed.push([x, z, rad])

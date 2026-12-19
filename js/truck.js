@@ -9,6 +9,8 @@ export const HITCH = 0.35    // fifth wheel ahead of the drive axles
 export const LT = 11.65      // kingpin to the middle of the trailer axles
 export const TANK = 400      // litres
 const GEAR_TOP = [3.2, 4.6, 6.2, 8, 10.2, 12.6, 15.2, 18, 21, 24, 27, 30.5]
+/** Workshop upgrades (js/shop.js tuneEffects); stock values when none are fitted. */
+const NO_TUNE = { power: 1, top: 1, fuel: 1, shift: 0.22 }
 const VMAX = 31.3            // speed limiter, about 113 km/h (70 mph)
 
 export const CARGO = [
@@ -274,7 +276,8 @@ export function stepTruck(t, input, dt, blockedAt) {
   t.paved = front.paved || rear.paved
   const slope = (front.y - rear.y) / WB
   let accel = 0
-  if (throttle > 0) accel += throttle * 3.1 * Math.pow(Math.max(0, 1 - v / VMAX), 0.35) / mass
+  const fx = t.fx || NO_TUNE
+  if (throttle > 0) accel += throttle * 3.1 * fx.power * Math.pow(Math.max(0, 1 - v / (VMAX * fx.top)), 0.35) / mass
   if (throttle < 0 && v > -4.5) accel += throttle * 1.3 / mass
   accel -= 9.81 * slope * 0.55
   let decel = 0.1 + 0.00042 * v * v + (throttle === 0 ? 0.3 : 0)
@@ -400,7 +403,7 @@ export function stepTruck(t, input, dt, blockedAt) {
   // Engine and automatic gearbox (for the gauges and the engine sound).
   if (nv >= -0.05) {
     const rpmFor = (g) => 650 + (Math.abs(nv) / GEAR_TOP[g - 1]) * 1450
-    if (rpmFor(t.gear) > 1780 && t.gear < 12) { t.gear++; t.shift = 0.22 }
+    if (rpmFor(t.gear) > 1780 && t.gear < 12) { t.gear++; t.shift = (t.fx || NO_TUNE).shift }
     else if (t.gear > 1 && rpmFor(t.gear) < 1050) { t.gear--; t.shift = 0.2 }
   } else t.gear = 1
   let targetRpm = 650 + (av / GEAR_TOP[t.gear - 1]) * 1450
@@ -409,7 +412,7 @@ export function stepTruck(t, input, dt, blockedAt) {
   t.rpm = lerp(t.rpm, clamp(targetRpm, 600, 2100), 1 - Math.exp(-dt * 6))
 
   // Fuel and odometer.
-  t.fuel = Math.max(0, t.fuel - 0.027 * (0.3 + Math.max(0, throttle)) * (0.7 + 0.3 * mass) * av * dt)
+  t.fuel = Math.max(0, t.fuel - 0.027 * (t.fx || NO_TUNE).fuel * (0.3 + Math.max(0, throttle)) * (0.7 + 0.3 * mass) * av * dt)
   t.odo += av * dt
 
   // Ride height, pitch and roll come from the sprung body (suspension state). The model's origin is
@@ -658,6 +661,32 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
   }
   let model = null
   const setPaint = (c) => finish.paint.color.set(c)
+  const rimBase = finish.rim && finish.rim.color.clone()
+  const setRim = (c) => { if (finish.rim) finish.rim.color.set(c || rimBase) }
+  // Cab extras, only seen from the cab camera. Mount points per truck (spec.mounts) or guessed from the eye.
+  const extras = new THREE.Group(); inside.add(extras)
+  const setExtras = (freshener, pillow) => {
+    for (const o of [...extras.children]) { extras.remove(o); o.traverse((m) => { if (m.isMesh) { m.geometry.dispose(); m.material.dispose() } }) }
+    const [ex, ey, ez] = spec.eye, M = spec.mounts || {}
+    if (freshener) {
+      const sh = new THREE.Shape([[0, 0.11], [0.03, 0.07], [0.018, 0.07], [0.04, 0.035], [0.024, 0.035], [0.05, 0], [-0.05, 0], [-0.024, 0.035], [-0.04, 0.035], [-0.018, 0.07], [-0.03, 0.07]].map(([x, y]) => new THREE.Vector2(x, y)))
+      const tree = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshStandardMaterial({ color: freshener, roughness: 0.9, side: THREE.DoubleSide }))
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.12, 4), new THREE.MeshBasicMaterial({ color: "#222" }))
+      const f = new THREE.Group(); tree.position.y = -0.23; cord.position.y = -0.06
+      f.add(tree, cord); f.position.set(...(M.freshener || [ex * 0.15, ey + 0.28, ez + 0.75])); f.rotation.y = 0.5
+      f.userData.swing = true
+      extras.add(f)
+    }
+    if (pillow) {
+      const geo = () => { const g2 = new THREE.SphereGeometry(0.5, 20, 12); g2.scale(0.46, 0.3, 0.13); return g2 }
+      const mat = () => new THREE.MeshStandardMaterial({ color: pillow, roughness: 0.95 })
+      const seat = new THREE.Mesh(geo(), mat())
+      seat.position.set(...(M.seat || [-ex, ey - 0.55, ez - 0.28])); seat.rotation.x = -0.28
+      const bed = new THREE.Mesh(geo(), mat())
+      bed.position.set(...(M.bed || [0.5, ey - 0.95, ez - 1.45])); bed.rotation.x = -Math.PI / 2 + 0.15
+      extras.add(seat); if (M.bed !== null) extras.add(bed)
+    }
+  }
   /** Frees the model when you switch trucks (the shared trailer finishes stay). */
   const dispose = () => {
     view.disposed = true
@@ -676,7 +705,7 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
     screenAt = now
     for (const sc of screens) { sc.draw(sc.c.getContext("2d"), t); sc.tex.needsUpdate = true }
   }
-  const view = { group: g, spec, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv, setPaint, setCabView, updateScreens, root, dispose }
+  const view = { group: g, spec, spinners, steer, cabGlass, inside, wheelSpin, beams, fill, headMat, tailMat, ready, setEnv, setPaint, setRim, setExtras, extras, setCabView, updateScreens, root, dispose }
   return view
 }
 

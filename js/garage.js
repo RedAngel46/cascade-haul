@@ -1,14 +1,15 @@
-// Your garage at home: parking spaces for the trucks you own. You start with 3 spaces and two trucks,
+// Your garage at home: parking spaces for the trucks you own. You start with 3 spaces and the truck you picked,
 // can expand to 5 spaces, buy more trucks into empty spaces, sell one, repaint and pick which one you drive.
 // Each truck keeps its own fuel, damage and miles.
 
 export const GARAGE_KEY = "cascade-haul-garage-v1"
 export const GARAGE = { start: 3, max: 5, expandPrice: 5000, truckPrice: 6000, sellBack: 0.5 }
-const IMG = { aero: "images/truck-aero.jpg", longhood: "images/truck-longhood.jpg", longnose: "images/truck-longnose.jpg" }
+export const IMG = { aero: "images/truck-aero.jpg", longhood: "images/truck-longhood.jpg", longnose: "images/truck-longnose.jpg" }
 
 export function defaultGarage(TRUCKS, pickId) {
-  const trucks = TRUCKS.slice(0, GARAGE.start).map((t) => ({ id: t.id, paint: t.paint, fuel: null, damage: 0, odo: 0 }))
-  return { spaces: GARAGE.start, trucks, driving: Math.max(0, trucks.findIndex((t) => t.id === pickId)) }
+  // A new career starts with one truck: the one you picked. Buy more at a dealer.
+  const t = TRUCKS.find((s) => s.id === pickId) || TRUCKS[0]
+  return { spaces: GARAGE.start, trucks: [{ id: t.id, paint: t.paint, fuel: null, damage: 0, odo: 0 }], driving: 0 }
 }
 export function loadGarage(TRUCKS, pickId) {
   try {

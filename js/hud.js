@@ -70,7 +70,7 @@ export function createHud(world) {
   function resetDriven() { driven.forEach((a) => a.fill(0)); dl.clearRect(0, 0, 1024, 1024); drivenDirty = true; saveDriven() }
   const drivenShare = () => { let n = 0, t = 0; driven.forEach((a) => { t += a.length; a.forEach((v) => (n += v)) }); return t ? n / t : 0 }
   // Map symbols for the roadside places and the town fuel stations.
-  const ICON = { truckstop: ["#1d5c8f", "⛽"], fuel: ["#1d5c8f", "⛽"], weigh: ["#2f7d3a", "⚖"], rest: ["#2f7d3a", "P"], toll: ["#b8862a", "$"], photo: ["#8e3bb8", "📷"] }
+  const ICON = { truckstop: ["#1d5c8f", "⛽"], fuel: ["#1d5c8f", "⛽"], weigh: ["#2f7d3a", "⚖"], rest: ["#2f7d3a", "P"], toll: ["#b8862a", "$"], photo: ["#8e3bb8", "📷"], service: ["#2b4f6e", "🔧"], dealer: ["#a3271f", "🔧"] }
   let photoSpots = [], photoTaken = () => false
   function setPhotoSpots(list, taken) { photoSpots = list; photoTaken = taken }
   function drawIcons(g, size, upright = 0) {
@@ -83,7 +83,7 @@ export function createHud(world) {
       g.fillText(ch, 0, size * 0.04)
       g.restore()
     }
-    for (const t of TOWNS) put("fuel", t.fuel.cx, t.fuel.cz)
+    for (const t of TOWNS) { put("fuel", t.fuel.cx, t.fuel.cz); put(t.dealer ? "dealer" : "service", t.service.cx, t.service.cz) }
     for (const S of SITES) put(S.kind, S.kind === "toll" ? S.x : S.cx, S.kind === "toll" ? S.z : S.cz)
     for (const p of photoSpots) if (!photoTaken(p.id) && !p.town && p.town !== 0) put("photo", p.x, p.z)
     g.textBaseline = "alphabetic"

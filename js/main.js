@@ -23,7 +23,8 @@ const CAB_PRESETS = [
 import { createHud, money, clock } from "./hud.js"
 import { createClouds, createHorizonSampler, fogParams, fogSunDir, fogSunColor } from "./atmosphere.js"
 import { PHOTO_SPOTS, loadChallenges, storeChallenges, goals } from "./challenges.js"
-import { loadGarage, defaultGarage, storeGarage, createGarageScreen } from "./garage.js"
+import { loadGarage, defaultGarage, storeGarage, createGarageScreen, IMG as TRUCK_IMG } from "./garage.js"
+import { createShopScreen, PARTS, tuneOf, tuneEffects } from "./shop.js"
 import { ACTIONS, loadBinds, resetBinds, held, hit, label, primary, codes, setSlot } from "./binds.js"
 
 const SAVE_KEY = "cascade-haul-v1", FUEL_PRICE = 3.8 / 3.785,  /* $3.80 a US gallon */ REPAIR_PRICE = 35, TOW_PRICE = 400
@@ -168,6 +169,7 @@ function chooseTruck(id, paint) {
   try { localStorage.setItem(PICK_KEY, JSON.stringify(pick)) } catch { /* ignore */ }
   renderPicker()
   if (typeof renderProfileTruck === "function") renderProfileTruck()
+  if (truck) applyTune()
 }
 function renderPicker() {
   if (!$("truckList")) return
@@ -199,6 +201,35 @@ const garageScreen = createGarageScreen($("garage"), garage, { TRUCKS, PAINTS, t
   changed: () => { storeGarage(garage); refreshTitle() },
   closed: () => { if (garageFrom === "drive") { state.mode = "drive"; keys.clear(); $("hud").hidden = false } },
 })
+const shopScreen = createShopScreen($("shop"), { TRUCKS, PAINTS, truckSpec, IMG: TRUCK_IMG }, {
+  money: () => state.money, fmt: money, repairPrice: REPAIR_PRICE,
+  spend: (n) => { state.money -= n; storeGarage(garage); save() },
+  entry: () => garage.trucks[garage.driving], truck: () => truck,
+  place: () => shopPlace,
+  repaired() {
+    if (state.job) { state.job.carried = (state.job.carried || 0) + Math.max(0, truck.damage - state.job.damage0); state.job.damage0 = 0 }
+    truck.damage = 0; keepStats(); storeGarage(garage); save()
+  },
+  applied(e) { chooseTruck(e.id, e.paint); applyTune(); storeGarage(garage); save() },
+  freeSpace: () => garage.trucks.length < garage.spaces,
+  bought(e) {
+    garage.trucks.push(e)
+    if (truck.trailer) { storeGarage(garage); save(); return `${truckSpec(e.id).name} bought and taken to your garage in ${TOWNS[state.home ?? 0].name}.` }
+    keepStats(); garage.driving = garage.trucks.length - 1
+    chooseTruck(e.id, e.paint)
+    Object.assign(truck, { fuel: e.fuel ?? TANK, damage: e.damage || 0, odo: e.odo || 0 })
+    applyTune(); storeGarage(garage); save()
+    return `${truckSpec(e.id).name} is yours: you're driving it now. Your old truck goes to your garage.`
+  },
+  closed: () => { state.mode = "drive"; keys.clear() },
+})
+let shopPlace = null
+function openShop(c) {
+  const t = c.ti >= 0 && c.atTownService ? TOWNS[c.ti] : null
+  shopPlace = { name: t ? `${t.name} ${t.dealer ? "Truck Center" : "Truck Service"}` : "Truck stop workshop", dealer: !!(t && t.dealer), ti: t ? c.ti : 0, day: Math.floor(state.minutes / 1440) }
+  keepStats(); state.mode = "shop"; keys.clear()
+  shopScreen.open(); audio.chime([520])
+}
 function openGarage(from) {
   garageFrom = from
   if (from === "drive") { state.mode = "garage"; keys.clear() }
@@ -206,10 +237,18 @@ function openGarage(from) {
 }
 $("btnGarage").onclick = (e) => { e.stopPropagation(); openGarage("title") }
 
+/** Upgrades of the truck you drive: physics multipliers, rim colour and cab extras. */
+function applyTune() {
+  const e = garage.trucks[garage.driving], tune = tuneOf(e)
+  if (truck) truck.fx = tuneEffects(tune)
+  view.setRim?.(PARTS.rims.items[tune.rims].color)
+  view.setExtras?.(PARTS.freshener.items[tune.freshener].color, PARTS.pillow.items[tune.pillow].color)
+}
 function newTruck(ti) {
   const p = yardPose(ti)
   truck = createTruck(p.x, p.z, p.heading, view.spec)
   truck.y = groundAt(p.x, p.z).y
+  applyTune()
 }
 newTruck(0)
 renderPicker()
@@ -367,6 +406,7 @@ addEventListener("keydown", (e) => {
   if (state.mode === "title") return
   if (state.mode === "tour") { if (e.code === "Escape" || hit("tour", e.code)) endTour(); return }
   if (state.mode === "fuel") { if (e.code === "Escape") closePump(); return }
+  if (state.mode === "shop") { if (e.code === "Escape") shopScreen.close(); return }
   if (state.mode === "park") { e.preventDefault(); parkKey(e.code); return }
   if (state.mode === "garage") { if (e.code === "Escape" || hit("garage", e.code)) $("garage").querySelector('[data-act="close"]')?.click(); return }
   if (state.mode === "jobs") {
@@ -467,6 +507,8 @@ function context() {
     c.pumpNo = 1 + STATION.islands.findIndex((iz) => Math.abs(lz - iz) < 3.9) * 2 + (lx > 0 ? 1 : 0)
   }
   const ti = c.ti, t = ti >= 0 ? TOWNS[ti] : null
+  c.atTownService = !!(t && inRect(t.service, truck.x, truck.z, 1))
+  c.atService = c.atTownService || !!(site && site.kind === "truckstop")
   if (t && state.job && ti === state.job.to && truck.trailer) {
     c.atDest = true
     c.park = state.job.park
@@ -484,6 +526,7 @@ function act(key) {
   const c = context()
   if (key === "F" && c.atStation && !c.atPump) return hud.toast("Pull up beside a pump", 1500)
   if (key === "E" && c.canRest && !c.inYard) return openRest(c.site)
+  if (key === "R" && c.atService) return c.slow ? openShop(c) : hud.toast("Stop the truck first", 1500)
   const relevant = key === "E" ? c.canDeliver || c.inYard || c.atDest : key === "F" ? c.atPump : c.inYard
   if (!relevant) return
   if (!c.slow) return hud.toast("Stop the truck first", 1500)
@@ -510,6 +553,7 @@ function prompts(c) {
   else if (c.atDest) p.push(`${c.park === "reverse" ? "Back into the green dock bay" : "Drive into the green bay"} · ${k("board", "change")}`)
   else if (c.inYard && !state.job) p.push(k("board", "Freight board"))
   if (c.atHome) p.push(k("garage", "Your garage"))
+  if (c.atService) p.push(k("repair", c.atTownService && TOWNS[c.ti].dealer ? "Truck Center · dealer & workshop" : "Workshop"))
   if (c.slow && (c.site || c.ti >= 0 || PHOTO_SPOTS.some((q) => q.e !== undefined && Math.hypot(truck.x - q.x, truck.z - q.z) < 80))) p.push(k("tour", "Video tour"))
   if (c.site && (c.site.kind === "rest" || c.site.kind === "truckstop")) p.push(c.slow ? k("board", "Sleep (8 h)") : "Stop to rest")
   if (c.atPump && truck.fuel < TANK - 1) p.push(k("fuel", `Pump ${c.pumpNo} · fill up`))
@@ -919,9 +963,16 @@ async function openHomePicker() {
   const states = [...new Set(T.map((t) => t.state))].sort()
   $("homeList").innerHTML = states.map((st) => `<div class="label">${st}</div>` + T.map((t, i) => (t.state === st ? `<button data-us="${i}"><b>${t.name}</b><span>${t.depot}</span></button>` : "")).join("")).join("")
   selectUS(usPick, true)
+  homeTruck = pick.id; renderHomeTrucks()
   const s = loadSave(); if (s) { $("inName").value ||= s.name || ""; $("inCompany").value ||= s.company || "" }
   $("homePick").hidden = false
 }
+// Pick the truck you start your career in.
+let homeTruck = "aero"
+function renderHomeTrucks() {
+  $("homeTrucks").innerHTML = TRUCKS.map((t) => `<button data-first="${t.id}" class="${t.id === homeTruck ? "on" : ""}"><img src="${TRUCK_IMG[t.id] || ""}" alt=""><b>${t.name}</b><span>${t.blurb}</span></button>`).join("")
+}
+$("homeTrucks").addEventListener("click", (e) => { const b = e.target.closest("[data-first]"); if (b) { homeTruck = b.dataset.first; renderHomeTrucks() } })
 function regionFor(i) {
   // Home plus the five nearest towns, each put in the game slot whose direction from home fits best.
   const T = US.towns, h = T[i]
@@ -949,6 +1000,7 @@ $("btnHomeBack").onclick = () => { $("homePick").hidden = true }
 $("btnHomeGo").onclick = async () => {
   if ((session || hasSave()) && !(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
+  if (homeTruck !== pick.id) chooseTruck(homeTruck)
   Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven(); Object.assign(ch, { photos: {}, claimed: {}, visited: {} }); storeChallenges(ch)
   const region = regionFor(usPick), same = region.every((r, k) => r.name === TOWNS[k].name)
   if (!same) {
@@ -1315,7 +1367,7 @@ addEventListener("resize", () => {
 Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).then(() => { $("loading").hidden = true; pendingStart() })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
-window.__haul = { openPark, choosePark, tourStep: (dt) => tour && tourCamera(dt), SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
+window.__haul = { openShop, get garage() { return garage }, openPark, choosePark, tourStep: (dt) => tour && tourCamera(dt), SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   setTrailer, CARGO, camera, scene, get view() { return view },
   drive(seconds, inp, blocked, hz = 60) { for (let i = 0; i < Math.round(seconds * hz); i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / hz, blocked === undefined ? world.blockedAt : blocked) },
   /** Hold the chase camera at an angle (for screenshots and tests). */
