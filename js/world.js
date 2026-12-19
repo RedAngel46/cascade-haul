@@ -192,6 +192,8 @@ TOWNS.forEach((t, ti) => {
   const fuelA = biggestGap([...t.roads.map((r) => r.angle), depotA])
   t.yard = rect(t, depotA, HUB_R + 28, 28, 22)
   t.bay = rect(t, depotA, HUB_R + 42, 11, 4.5)
+  // Straight-in bay: beside the dock and further from the warehouse, so the cab fits in front.
+  { const b = t.bay; t.bay2 = { ...b, cx: b.cx - b.uz * 12 - b.ux * 9, cz: b.cz + b.ux * 12 - b.uz * 9 } }
   t.warehouse = rect(t, depotA, HUB_R + 56 + 11, 10, 24)
   t.fuel = rect(t, fuelA, HUB_R + 15, 14, 15)
 })
@@ -723,9 +725,11 @@ export function buildWorld(scene, opts = {}) {
     const bayMat = new THREE.MeshStandardMaterial({ map: bayTex, emissiveMap: bayTex, emissive: "#ffffff", emissiveIntensity: 0, roughness: 0.8,
       transparent: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     night.push([bayMat, 0.1])
-    const bayLines = new THREE.Mesh(new THREE.PlaneGeometry(B.hu * 2, B.hv * 2).rotateX(-Math.PI / 2), bayMat)
-    bayLines.position.set(B.cx, t.y + 0.31, B.cz); bayLines.rotation.y = -B.angle
-    scene.add(bayLines)
+    for (const R of [B, t.bay2]) {
+      const bayLines = new THREE.Mesh(new THREE.PlaneGeometry(R.hu * 2, R.hv * 2).rotateX(-Math.PI / 2), bayMat)
+      bayLines.position.set(R.cx, t.y + 0.31, R.cz); bayLines.rotation.y = -R.angle
+      scene.add(bayLines)
+    }
     const W = t.warehouse
     const wh = new THREE.Mesh(new THREE.BoxGeometry(W.hu * 2, 12, W.hv * 2), [
       new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, (g, w, h) => {
@@ -1160,8 +1164,10 @@ export function buildWorld(scene, opts = {}) {
     m.position.set(t.bay.cx, t.y, t.bay.cz)
     const fill = new THREE.Mesh(new THREE.PlaneGeometry(t.bay.hu * 2, t.bay.hv * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#4dff88", transparent: true, opacity: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }))
     fill.position.set(t.bay.cx, t.y + 0.32, t.bay.cz); fill.rotation.y = -t.bay.angle; fill.visible = false
-    scene.add(m, fill)
-    return { beam: m, fill }
+    const fill2 = new THREE.Mesh(fill.geometry, fill.material)
+    fill2.position.set(t.bay2.cx, t.y + 0.32, t.bay2.cz); fill2.rotation.y = -t.bay2.angle; fill2.visible = false
+    scene.add(m, fill, fill2)
+    return { beam: m, fill, fill2 }
   })
 
   function blockedAt(x, z, rad = 0) {

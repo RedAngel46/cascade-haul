@@ -43,7 +43,9 @@ export function goals(c, stats) {
   const sites = SITES.filter((S) => S.kind === "rest" || S.kind === "truckstop")
   const visited = sites.filter((S) => c.visited[S.id]).length
   const photos = PHOTO_SPOTS.filter((p) => c.photos[p.id]).length
+  const rev = (c.parks && c.parks.reverse) || 0
   return [
+    ["park-rev-15", "Achievement · Reverse pro: 15 reverse parkings", Math.min(1, rev / 15), `${rev} of 15`, 1500],
     ["photo-3", "Achievement · Sightseer: 3 photos", Math.min(1, photos / 3), `${photos} of 3`, 300],
     ["photo-7", "Achievement · Photographer: 7 photos", Math.min(1, photos / 7), `${photos} of 7`, 750],
     ["photo-all", "Achievement · Picture perfect: every spot", photos / PHOTO_SPOTS.length, `${photos} of ${PHOTO_SPOTS.length}`, 2000],

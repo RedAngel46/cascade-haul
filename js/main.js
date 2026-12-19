@@ -221,7 +221,7 @@ function save() {
     const j = state.job
     localStorage.setItem(SAVE_KEY, JSON.stringify({ awake: state.awake || 0, money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown, home: state.home, name: state.name, company: state.company,
       odo: truck.odo, fuel: truck.fuel, damage: truck.damage, pos: { x: truck.x, z: truck.z, heading: truck.heading },
-      job: j && { from: j.from, to: j.to, cargo: j.cargo.name, dist: j.dist, pay: j.pay, due: j.due, damage0: j.damage0, carried: j.carried || 0 } }))
+      job: j && { from: j.from, to: j.to, cargo: j.cargo.name, dist: j.dist, pay: j.pay, due: j.due, damage0: j.damage0, carried: j.carried || 0, park: j.park || null } }))
   } catch { /* private mode: play without saving */ }
 }
 
@@ -275,11 +275,52 @@ function acceptJob(j) {
   save()
 }
 
-function deliver() {
+// Parking at the destination: a screen to choose quick drop, straight in or reverse in (Enter).
+const PARKS = [
+  { id: "quick", name: "Quick drop", text: "Leave the trailer at the gate. No parking bonus.", bonus: 0 },
+  { id: "straight", name: "Straight parking", text: "Drive forward into the bay beside the dock.", bonus: 0.05 },
+  { id: "reverse", name: "Reverse parking", text: "Back the trailer into the loading dock. Counts toward Reverse pro.", bonus: 0.15 },
+]
+let parkSel = 2
+function openPark() {
+  state.mode = "park"
+  const cur = PARKS.findIndex((p) => p.id === state.job.park)
+  if (cur >= 0) parkSel = cur
+  renderPark()
+  $("parkUI").classList.add("show")
+  audio.chime([520])
+}
+function renderPark() {
+  const el = $("parkUI"), j = state.job
+  el.innerHTML = `<h2>${TOWNS[j.to].depot}</h2><p class="sub">${j.cargo.name} · how do you want to park?</p>` +
+    PARKS.map((p, i) => `<button class="job park-opt${i === parkSel ? " sel" : ""}" data-i="${i}"><span class="key">${i + 1}</span><span class="what"><b>${p.name}</b><br><small>${p.text}</small></span><span class="pay">${p.bonus ? `+${Math.round(p.bonus * 100)}%` : ""}</span></button>`).join("") +
+    `<p class="park-hint">↑ ↓ to choose · <kbd>Enter</kbd> to confirm</p><button class="close">Esc · Back to driving</button>`
+  el.querySelectorAll(".park-opt").forEach((b) => (b.onclick = () => choosePark(+b.dataset.i)))
+  el.querySelector(".close").onclick = closePark
+}
+function closePark() { $("parkUI").classList.remove("show"); state.mode = "drive" }
+function choosePark(i) {
+  const p = PARKS[i]
+  closePark()
+  if (p.id === "quick") return deliver("quick")
+  state.job.park = p.id; save()
+  hud.toast(p.id === "reverse" ? "Back the whole trailer into the green dock bay, then press <kbd>Enter</kbd>" : "Drive nose first into the green bay, then press <kbd>Enter</kbd>", 4500)
+}
+function parkKey(code) {
+  if (code === "Escape") return closePark()
+  if (code === "ArrowUp" || code === "KeyW") { parkSel = (parkSel + PARKS.length - 1) % PARKS.length; renderPark() }
+  if (code === "ArrowDown" || code === "KeyS") { parkSel = (parkSel + 1) % PARKS.length; renderPark() }
+  if (/^Digit[1-3]$/.test(code)) { parkSel = +code.slice(5) - 1; renderPark() }
+  if (code === "Enter" || code === "NumpadEnter") choosePark(parkSel)
+}
+
+function deliver(style) {
   const j = state.job, late = state.minutes > j.due
+  const park = PARKS.find((p) => p.id === (style || j.park)) || PARKS[0], parkBonus = Math.round(j.pay * park.bonus)
   const dmg = clamp((j.carried || 0) + truck.damage - j.damage0, 0, 100) * (j.cargo.fragile ? 2 : 1)
   const latePen = late ? Math.round(j.pay * 0.3) : 0, dmgPen = Math.round(j.pay * Math.min(1, dmg / 100))
-  const bonus = late ? 0 : Math.round(j.pay * 0.1), net = j.pay - latePen - dmgPen + bonus
+  const bonus = late ? 0 : Math.round(j.pay * 0.1), net = j.pay - latePen - dmgPen + bonus + parkBonus
+  if (park.id !== "quick") { ch.parks = ch.parks || {}; ch.parks[park.id] = (ch.parks[park.id] || 0) + 1; storeChallenges(ch) }
   state.money += net; state.deliveries++; state.lastTown = j.to; state.job = null
   setTrailer(null)
   save()
@@ -287,10 +328,12 @@ function deliver() {
   hud.summary(`<h2>Delivered!</h2><p>${j.cargo.name} to ${TOWNS[j.to].name}</p>
     <table><tr><td>Freight pay</td><td>${money(j.pay)}</td></tr>
     ${bonus ? `<tr><td>On-time bonus</td><td>+${money(bonus)}</td></tr>` : ""}
+    ${parkBonus ? `<tr><td>${park.name} bonus</td><td>+${money(parkBonus)}</td></tr>` : ""}
     ${latePen ? `<tr><td>Late</td><td>−${money(latePen)}</td></tr>` : ""}
     ${dmgPen ? `<tr><td>Cargo damage</td><td>−${money(dmgPen)}</td></tr>` : ""}
     <tr class="total"><td>You earned</td><td>${money(net)}</td></tr></table>
-    <p class="sub">Delivery #${state.deliveries} · Balance ${money(state.money)}</p>`)
+    <p class="sub">Delivery #${state.deliveries} · Balance ${money(state.money)}${park.id === "reverse" ? ` · Reverse parkings: ${ch.parks.reverse}` : ""}</p>`)
+  checkGoals()
 }
 
 // --- Input --------------------------------------------------------------------------------
@@ -324,6 +367,7 @@ addEventListener("keydown", (e) => {
   if (state.mode === "title") return
   if (state.mode === "tour") { if (e.code === "Escape" || hit("tour", e.code)) endTour(); return }
   if (state.mode === "fuel") { if (e.code === "Escape") closePump(); return }
+  if (state.mode === "park") { e.preventDefault(); parkKey(e.code); return }
   if (state.mode === "garage") { if (e.code === "Escape" || hit("garage", e.code)) $("garage").querySelector('[data-act="close"]')?.click(); return }
   if (state.mode === "jobs") {
     if (/^Digit[1-4]$/.test(e.code)) acceptJob(state.offers[+e.code.slice(5) - 1])
@@ -344,6 +388,7 @@ addEventListener("keydown", (e) => {
   // Inspection: I cycles the material channel on every truck; O steps through the cab camera presets.
   if (e.code === "KeyI") { matDebug = (matDebug + 1) % MATERIAL_DEBUG_NAMES.length; setMaterialDebug(matDebug); hud.toast(`Material view: ${MATERIAL_DEBUG_NAMES[matDebug]}`, 1400) }
   if (e.code === "KeyO") { state.cam = 1; cabPreset = (cabPreset + 1) % CAB_PRESETS.length; orbitYaw = orbitPitch = 0; hud.toast(`Cab camera: ${CAB_PRESETS[cabPreset].name}`, 1400) }
+  if (e.code === "Enter" || e.code === "NumpadEnter") { const c = context(); if (c.canDeliver) { if (c.slow) deliver(); else hud.toast("Stop the truck first", 1500) } }
   if (hit("board", e.code)) act("E")
   if (hit("fuel", e.code)) act("F")
   if (hit("repair", e.code)) act("R")
@@ -424,9 +469,14 @@ function context() {
   const ti = c.ti, t = ti >= 0 ? TOWNS[ti] : null
   if (t && state.job && ti === state.job.to && truck.trailer) {
     c.atDest = true
-    const h = hitchOf(truck), gx = Math.sin(truck.trailer.heading), gz = Math.cos(truck.trailer.heading)
-    const aligned = Math.abs(gx * t.bay.ux + gz * t.bay.uz) > 0.94
-    c.canDeliver = aligned && inRect(t.bay, h.x + gx * 0.9, h.z + gz * 0.9, 1) && inRect(t.bay, h.x - gx * 15.2, h.z - gz * 15.2, 1)
+    c.park = state.job.park
+    if (c.park) {
+      // Reverse: trailer nose toward town, tail at the dock. Straight: nose toward the warehouse.
+      const B = c.park === "reverse" ? t.bay : t.bay2, dir = c.park === "reverse" ? -1 : 1
+      const h = hitchOf(truck), gx = Math.sin(truck.trailer.heading), gz = Math.cos(truck.trailer.heading)
+      const aligned = (gx * B.ux + gz * B.uz) * dir > 0.94
+      c.canDeliver = aligned && inRect(B, h.x + gx * 0.9, h.z + gz * 0.9, 1) && inRect(B, h.x - gx * 15.2, h.z - gz * 15.2, 1)
+    }
   }
   return c
 }
@@ -439,7 +489,7 @@ function act(key) {
   if (!c.slow) return hud.toast("Stop the truck first", 1500)
   if (key === "E" && c.canDeliver) return deliver()
   if (key === "E" && c.inYard && !state.job) return openJobs(c.ti)
-  if (key === "E" && c.atDest) return hud.toast("Park the whole trailer inside the green bay", 2200)
+  if (key === "E" && c.atDest) return openPark()
   if (key === "F" && c.atPump) {
     if (TANK - truck.fuel < 1) return hud.toast("The tank is full", 1500)
     return openPump(c.pumpNo)
@@ -455,8 +505,9 @@ function act(key) {
 function prompts(c) {
   const p = []
   const k = (id, text) => (c.slow ? `<kbd>${primary(id)}</kbd> ${text}` : text)
-  if (c.canDeliver) p.push(k("board", "Deliver cargo"))
-  else if (c.atDest && c.inYard) p.push("Park the trailer in the green bay")
+  if (c.canDeliver) p.push(c.slow ? "<kbd>Enter</kbd> Deliver cargo" : "Deliver cargo")
+  else if (c.atDest && !c.park) p.push(k("board", "Choose how to park"))
+  else if (c.atDest) p.push(`${c.park === "reverse" ? "Back into the green dock bay" : "Drive into the green bay"} · ${k("board", "change")}`)
   else if (c.inYard && !state.job) p.push(k("board", "Freight board"))
   if (c.atHome) p.push(k("garage", "Your garage"))
   if (c.slow && (c.site || c.ti >= 0 || PHOTO_SPOTS.some((q) => q.e !== undefined && Math.hypot(truck.x - q.x, truck.z - q.z) < 80))) p.push(k("tour", "Video tour"))
@@ -1214,7 +1265,9 @@ function frame(now) {
     // Fade the beam out up close so it guides from afar without washing out the bay.
     const near = smooth((Math.hypot(camera.position.x - b.beam.position.x, camera.position.z - b.beam.position.z) - 30) / 70)
     b.beam.material.opacity = (0.07 + Math.sin(time * 2) * 0.025) * near
-    b.fill.visible = !!dest
+    const pk = dest && state.job.park
+    b.fill.visible = !!dest && pk !== "straight"
+    b.fill2.visible = !!dest && pk !== "reverse"
   })
   updateCamera(dt, time)
   updateSky(state.minutes, v2.set(truck.x, truck.y, truck.z))
@@ -1262,7 +1315,7 @@ addEventListener("resize", () => {
 Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).then(() => { $("loading").hidden = true; pendingStart() })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
-window.__haul = { tourStep: (dt) => tour && tourCamera(dt), SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
+window.__haul = { openPark, choosePark, tourStep: (dt) => tour && tourCamera(dt), SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   setTrailer, CARGO, camera, scene, get view() { return view },
   drive(seconds, inp, blocked, hz = 60) { for (let i = 0; i < Math.round(seconds * hz); i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / hz, blocked === undefined ? world.blockedAt : blocked) },
   /** Hold the chase camera at an angle (for screenshots and tests). */

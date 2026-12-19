@@ -250,3 +250,7 @@ button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.3
 #placeBanner small { display: block; font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; color: #ffb03d; }
 #placeBanner b { display: block; font-size: 44px; font-weight: 800; letter-spacing: 0.02em; color: #fff; }
 #placeBanner span { display: block; font-size: 16px; color: #dfe6ea; }
+
+/* Parking choice at the destination */
+.park-opt.sel { border-color: #7be08a; background: rgba(123,224,138,0.14); box-shadow: 0 0 0 2px rgba(123,224,138,0.45) inset; }
+.park-hint { margin: 6px 0 2px; color: #a9b8c0; font-size: 0.85rem; text-align: center; }

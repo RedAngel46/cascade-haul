@@ -96,6 +96,9 @@ await page.keyboard.press("KeyM")
 
 // Deliver: park the rig at the destination yard (its trailer lands in the bay).
 s = await H(() => { const h = __haul; h.moveTo(h.state.job.to); return h.context() })
+assert.ok(!s.canDeliver && s.atDest && !s.park, "no delivery before a parking choice")
+s = await H(() => { const h = __haul; h.openPark(); const open = h.state.mode === "park"; h.choosePark(2); return { ...h.context(), open } })
+assert.ok(s.open && s.park === "reverse", "parking screen opens and reverse can be chosen")
 assert.ok(s.canDeliver, "trailer parked in the destination bay can deliver")
 s = await H(() => { const tr = __haul.truck.trailer, h0 = tr.heading; tr.heading += 0.7; const c = __haul.context(); tr.heading = h0; return c })
 assert.ok(!s.canDeliver, "a trailer sticking out of the bay can't deliver")
