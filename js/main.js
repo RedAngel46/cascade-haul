@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js"
 import { setSurfaceQuality } from "./surfaces.js"
-import { TOWNS, EDGES, REGION_KEY, STATION, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
+import { TOWNS, EDGES, REGION_KEY, STATION, SITES, siteAt, nearestRoad, DIST, buildWorld, groundAt, route, townAt, inRect, rng, clamp, lerp, smooth } from "./world.js"
 import { createTruck, createTruckView, createTrailerView, disposeTrailerView, stepTruck, syncTruckView, attachTrailer, hullPoints, hitchOf, CARGO, TANK, LIGHT_MATS, TRUCKS, PAINTS, truckSpec } from "./truck.js"
 import { createTraffic } from "./traffic.js"
 import { createAudio } from "./audio.js"
@@ -218,7 +218,7 @@ function save() {
   keepStats(); storeGarage(garage)
   try {
     const j = state.job
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown, home: state.home, name: state.name, company: state.company,
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ awake: state.awake || 0, money: state.money, minutes: state.minutes, deliveries: state.deliveries, lastTown: state.lastTown, home: state.home, name: state.name, company: state.company,
       odo: truck.odo, fuel: truck.fuel, damage: truck.damage, pos: { x: truck.x, z: truck.z, heading: truck.heading },
       job: j && { from: j.from, to: j.to, cargo: j.cargo.name, dist: j.dist, pay: j.pay, due: j.due, damage0: j.damage0, carried: j.carried || 0 } }))
   } catch { /* private mode: play without saving */ }
@@ -332,6 +332,8 @@ addEventListener("keydown", (e) => {
   if (state.mode !== "drive") return
   if (hit("camera", e.code)) { state.cam = (state.cam + 1) % 3; orbitYaw = orbitPitch = 0; cabPreset = 0; hud.toast(["Chase camera", "Cab camera", "Top camera"][state.cam], 1200) }
   if (hit("map", e.code)) state.showMap = !state.showMap
+  if (state.showMap && (e.code === "Equal" || e.code === "NumpadAdd")) hud.zoomMap(1.25)
+  if (state.showMap && (e.code === "Minus" || e.code === "NumpadSubtract")) hud.zoomMap(0.8)
   if (hit("garage", e.code)) { const c = context(); if (c.atHome && c.slow) openGarage("drive"); else hud.toast(c.atHome ? "Stop the truck first" : `Your garage is in ${TOWNS[state.home ?? 0].name}`, 1600) }
   if (hit("horn", e.code)) audio.horn(true)
   if (e.code === "KeyT") $("tele").hidden = !$("tele").hidden   // vehicle-dynamics telemetry
@@ -391,21 +393,32 @@ function readInput() {
 
 // --- Context actions at depots and pumps -----------------------------------------------
 
-function context() {
+function townContext() {
   const ti = townAt(truck.x, truck.z, 170), t = ti >= 0 ? TOWNS[ti] : null
   const slow = Math.abs(truck.speed) < 0.7
   const c = { ti, slow, inYard: false, atPump: false, canDeliver: false, atDest: false }
   if (!t) return c
   c.inYard = inRect(t.yard, truck.x, truck.z, 2)
   c.atHome = c.inYard && ti === (state.home ?? 0)
-  c.atStation = inRect(t.fuel, truck.x, truck.z, 1)
-  if (c.atStation) {
+  return c
+}
+// Pumps: every town's fuel pad and every highway truck stop (same layout in its own frame).
+const FUEL_SPOTS = [...TOWNS.map((t) => t.fuel), ...SITES.filter((S) => S.station).map((S) => S.station)]
+function context() {
+  const c = townContext()
+  const site = siteAt(truck.x, truck.z, 1)
+  c.site = site
+  c.canRest = c.slow && site && (site.kind === "rest" || site.kind === "truckstop")
+  const F = FUEL_SPOTS.find((R) => inRect(R, truck.x, truck.z, 1))
+  c.atStation = !!F
+  if (F) {
     // Next to a pump: in a lane beside one of the islands, under the canopy.
-    const F = t.fuel, dx = truck.x - F.cx, dz = truck.z - F.cz, lx = dx * F.ux + dz * F.uz, lz = -dx * F.uz + dz * F.ux
+    const dx = truck.x - F.cx, dz = truck.z - F.cz, lx = dx * F.ux + dz * F.uz, lz = -dx * F.uz + dz * F.ux
     c.atPump = Math.abs(lx) < 8 && STATION.islands.some((iz) => Math.abs(lz - iz) > 0.9 && Math.abs(lz - iz) < 3.9)
     c.pumpNo = 1 + STATION.islands.findIndex((iz) => Math.abs(lz - iz) < 3.9) * 2 + (lx > 0 ? 1 : 0)
   }
-  if (state.job && ti === state.job.to && truck.trailer) {
+  const ti = c.ti, t = ti >= 0 ? TOWNS[ti] : null
+  if (t && state.job && ti === state.job.to && truck.trailer) {
     c.atDest = true
     const h = hitchOf(truck), gx = Math.sin(truck.trailer.heading), gz = Math.cos(truck.trailer.heading)
     const aligned = Math.abs(gx * t.bay.ux + gz * t.bay.uz) > 0.94
@@ -416,6 +429,7 @@ function context() {
 function act(key) {
   const c = context()
   if (key === "F" && c.atStation && !c.atPump) return hud.toast("Pull up beside a pump", 1500)
+  if (key === "E" && c.canRest && !c.inYard) return openRest(c.site)
   const relevant = key === "E" ? c.canDeliver || c.inYard || c.atDest : key === "F" ? c.atPump : c.inYard
   if (!relevant) return
   if (!c.slow) return hud.toast("Stop the truck first", 1500)
@@ -441,6 +455,7 @@ function prompts(c) {
   else if (c.atDest && c.inYard) p.push("Park the trailer in the green bay")
   else if (c.inYard && !state.job) p.push(k("board", "Freight board"))
   if (c.atHome) p.push(k("garage", "Your garage"))
+  if (c.site && (c.site.kind === "rest" || c.site.kind === "truckstop")) p.push(c.slow ? k("board", "Sleep (8 h)") : "Stop to rest")
   if (c.atPump && truck.fuel < TANK - 1) p.push(k("fuel", `Pump ${c.pumpNo} · fill up`))
   else if (c.atStation && truck.fuel < TANK - 1) p.push("Pull up beside a pump")
   if (c.inYard && truck.damage >= 1) p.push(k("repair", `Repair (${money(Math.round(truck.damage) * REPAIR_PRICE)})`))
@@ -502,6 +517,65 @@ function closePump() {
   pump = null; $("fuelUI").hidden = true; state.mode = "drive"; keys.clear()
 }
 
+// --- On the road: rest, weigh stations, tolls ---------------------------------------------------
+// You may drive 11 hours, then you must sleep (8 h) at a rest area or truck stop.
+const MAX_DRIVE = 11 * 60, TOLL_PER_AXLE = 6, BYPASS_FINE = 250, TIRED_FINE = 150
+function openRest(site) {
+  state.minutes += 8 * 60; state.awake = 0; state.tiredWarned = 0; save()
+  audio.chime([520, 660, 780], 0.15)
+  hud.toast(`You slept 8 hours at the ${site.kind === "rest" ? "rest area" : "truck stop"}. It's ${clock(state.minutes)}, day ${Math.floor(state.minutes / 1440) + 1}.`, 3500)
+}
+const weighOpen = () => (state.minutes % 1440) >= 360 && (state.minutes % 1440) < 1320
+const weighedAt = {}   // site id → game minute you were weighed there
+const weighed = (id) => weighedAt[id] != null && state.minutes - weighedAt[id] < 60
+function grossWeight() {
+  // Pounds: truck ~19,500; trailer ~14,500 empty plus up to ~45,000 of cargo.
+  const t = truck.trailer, cargo = t ? Math.round((t.cargo.mass || 0.6) * 45000 / 100) * 100 : 0
+  const truckLb = view.spec.id === "longhood" ? 18800 : 19600, trailerLb = t ? 14500 : 0, total = truckLb + trailerLb + cargo
+  const steer = Math.round((t ? 11800 : 11000) / 100) * 100, drive = Math.round((total - steer) * (t ? 0.48 : 1) / 100) * 100
+  return { total, steer, drive, tandem: t ? total - steer - drive : 0 }
+}
+let roadPrev = null   // last highway position, to catch toll and weigh-station crossings
+function roadsideTick() {
+  const c = context()
+  // Weigh station: roll slowly across the scale.
+  for (const S of SITES) {
+    if (S.kind !== "weigh" || !S.scale || weighed(S.id)) continue
+    if (inRect(S.scale, truck.x, truck.z) && Math.abs(truck.speed) < 3) {
+      weighedAt[S.id] = state.minutes
+      const w = grossWeight(), fmt = (n) => n.toLocaleString("en-US")
+      audio.chime([880, 880], 0.12)
+      hud.toast(`Scale: gross ${fmt(w.total)} lb · steer ${fmt(w.steer)} · drive ${fmt(w.drive)}${w.tandem ? " · trailer " + fmt(w.tandem) : ""} — under 80,000 lb, green light. Drive on.`, 5000)
+    }
+  }
+  // Crossing points on the highway: toll plazas charge you, open weigh stations fine you if you skipped them.
+  const r = nearestRoad(truck.x, truck.z, 14)
+  if (r && r.d < 12 && !c.site) {
+    if (roadPrev && roadPrev.e === r.e) for (const S of SITES) {
+      if (S.e !== r.e || (roadPrev.s - S.s) * (r.s - S.s) > 0 || Math.abs(r.s - roadPrev.s) > 30) continue
+      if (S.kind === "toll") {
+        const axles = truck.trailer ? 5 : 3, fee = axles * TOLL_PER_AXLE
+        state.money -= fee; save(); audio.chime([740, 990], 0.12)
+        hud.toast(`Toll paid: ${money(fee)} (${axles} axles)`, 2600)
+      }
+      if (S.kind === "weigh" && weighOpen() && !weighed(S.id)) {
+        state.money -= BYPASS_FINE; save()
+        hud.toast(`You drove past an open weigh station. Fine: ${money(BYPASS_FINE)}`, 4000)
+      }
+    }
+    roadPrev = { e: r.e, s: r.s }
+  } else if (!r) roadPrev = null
+  hud.markDriven(truck.x, truck.z)
+}
+function fatigueTick(dtMin) {
+  state.awake = (state.awake || 0) + dtMin
+  const over = state.awake - MAX_DRIVE
+  if (state.awake > MAX_DRIVE - 60 && !state.tiredWarned) { state.tiredWarned = 1; hud.toast("One hour of driving left: find a rest area (P) or truck stop on the map", 4500) }
+  if (over > 0 && (state.tiredWarned || 0) < 2) { state.tiredWarned = 2; hud.toast("You've driven 11 hours. Rest now, or risk a fine", 4500) }
+  if (over > 60 && Math.floor(over / 60) > (state.tiredFined || 0)) { state.tiredFined = Math.floor(over / 60); state.money -= TIRED_FINE; save(); hud.toast(`Driving too tired: ${money(TIRED_FINE)} fine`, 3500) }
+  if (over <= 0) state.tiredFined = 0
+}
+
 // --- Menus --------------------------------------------------------------------------------
 
 // In-page yes/no box. The browser's own confirm() can be switched off ("don't show more dialogs")
@@ -541,11 +615,11 @@ function startGame(fromSave, home = 0) {
   audio.start()
   const s = fromSave && loadSave()
   if (s) {
-    Object.assign(state, { money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown, home: s.home ?? 0, name: s.name || "", company: s.company || "" })
+    Object.assign(state, { awake: s.awake || 0, tiredWarned: 0, money: s.money, minutes: s.minutes, deliveries: s.deliveries, lastTown: s.lastTown, home: s.home ?? 0, name: s.name || "", company: s.company || "" })
     newTruck(s.lastTown || 0)
     Object.assign(truck, { odo: s.odo || 0, fuel: s.fuel ?? TANK, damage: s.damage || 0 })
   } else {
-    Object.assign(state, { money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: home, home, job: null, name: $("inName").value.trim(), company: $("inCompany").value.trim() })
+    Object.assign(state, { awake: 0, tiredWarned: 0, money: 2500, minutes: 8 * 60, deliveries: 0, lastTown: home, home, job: null, name: $("inName").value.trim(), company: $("inCompany").value.trim() })
     newTruck(home)
   }
   setTrailer(null)
@@ -640,7 +714,7 @@ $("btnHomeBack").onclick = () => { $("homePick").hidden = true }
 $("btnHomeGo").onclick = async () => {
   if ((session || hasSave()) && !(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
-  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage)
+  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven()
   const region = regionFor(usPick), same = region.every((r, k) => r.name === TOWNS[k].name)
   if (!same) {
     // Another part of the country: save the choice and rebuild the world around it.
@@ -738,7 +812,7 @@ function renderControlList() {
 $("btnReset").onclick = async () => {
   if (!(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
-  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage)
+  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven()
   $("pause").hidden = true
   startGame(false)
 }
@@ -937,12 +1011,15 @@ function frame(now) {
     if (truck.fuel > 0) state.emptyWarned = false
     gpsTimer -= dt
     if (gpsTimer <= 0) { gpsTimer = 0.25; gps = state.job ? route(truck.x, truck.z, state.job.to) : null }
+    roadsideTick()
+    if (Math.abs(truck.speed) > 0.5) fatigueTick(dt)
     hud.prompt(prompts(context()))
     saveTimer += dt
     if (saveTimer > 20) { saveTimer = 0; save() }
   } else if (state.mode === "title") {
     traffic.update(dt, truck, hullPoints(truck))
   }
+  world.updateSites(dt, truck.x, truck.z, traffic.cars, weighed, state.minutes)
   syncTruckView(view, truck, trailerView)
   // Beacons: blue over every depot when you need work, green over your destination.
   world.beacons.forEach((b, i) => {

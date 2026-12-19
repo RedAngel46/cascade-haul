@@ -1,5 +1,5 @@
 // Everything drawn over the 3D view: gauges, minimap, big map, job board, messages.
-import { SIZE, HALF, SEG, EDGES, TOWNS, WATER, heights, clamp } from "./world.js"
+import { SIZE, HALF, SEG, EDGES, TOWNS, WATER, SITES, heights, clamp, nearestRoad } from "./world.js"
 import { TANK } from "./truck.js"
 import { primary } from "./binds.js"
 
@@ -37,11 +37,59 @@ export function createHud(world) {
       g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.fill(); g.stroke()
     }
   }
+  // Roads you have driven: 20 m pieces per highway, saved per career; drawn in amber on their own layer.
+  const DRIVEN_KEY = "cascade-haul-driven-v1", PIECE = 20
+  const driven = EDGES.map((E) => new Uint8Array(Math.ceil(E.len / PIECE)))
+  try { const d = JSON.parse(localStorage.getItem(DRIVEN_KEY)); if (Array.isArray(d)) d.forEach((str, e) => { if (driven[e] && typeof str === "string") for (let i = 0; i < Math.min(str.length, driven[e].length); i++) driven[e][i] = str[i] === "1" ? 1 : 0 }) } catch { /* none yet */ }
+  const drivenLayer = document.createElement("canvas"); drivenLayer.width = drivenLayer.height = 1024
+  const dl = drivenLayer.getContext("2d")
+  function paintPiece(e, i) {
+    const E = EDGES[e], a = i * PIECE, b = Math.min(E.len, a + PIECE + 2)
+    dl.strokeStyle = "#ffa62b"; dl.lineWidth = 5; dl.lineCap = dl.lineJoin = "round"
+    dl.beginPath()
+    let first = true
+    for (let k = 0; k < E.pts.length; k++) { const c = E.cum[k]; if (c < a - 4 || c > b + 4) continue; const [x, y] = toMap(E.pts[k].x, E.pts[k].z); first ? dl.moveTo(x, y) : dl.lineTo(x, y); first = false }
+    dl.stroke()
+  }
+  driven.forEach((arr, e) => arr.forEach((v, i) => v && paintPiece(e, i)))
+  let drivenDirty = false, drivenSaveAt = 0
+  function markDriven(x, z) {
+    const r = nearestRoad(x, z, 14)
+    if (!r || r.d > 12) return
+    const i = Math.floor(r.s / PIECE)
+    if (driven[r.e][i]) return
+    driven[r.e][i] = 1; paintPiece(r.e, i); drivenDirty = true
+    const now = performance.now()
+    if (now - drivenSaveAt > 3000) saveDriven()
+  }
+  function saveDriven() {
+    if (!drivenDirty) return
+    drivenDirty = false; drivenSaveAt = performance.now()
+    try { localStorage.setItem(DRIVEN_KEY, JSON.stringify(driven.map((a) => Array.from(a).join("")))) } catch { /* ignore */ }
+  }
+  function resetDriven() { driven.forEach((a) => a.fill(0)); dl.clearRect(0, 0, 1024, 1024); drivenDirty = true; saveDriven() }
+  const drivenShare = () => { let n = 0, t = 0; driven.forEach((a) => { t += a.length; a.forEach((v) => (n += v)) }); return t ? n / t : 0 }
+  // Map symbols for the roadside places and the town fuel stations.
+  const ICON = { truckstop: ["#1d5c8f", "⛽"], fuel: ["#1d5c8f", "⛽"], weigh: ["#2f7d3a", "⚖"], rest: ["#2f7d3a", "P"], toll: ["#b8862a", "$"] }
+  function drawIcons(g, size, upright = 0) {
+    const put = (kind, x, z) => {
+      const [mx, my] = toMap(x, z), [bg, ch] = ICON[kind]
+      g.save(); g.translate(mx, my); g.rotate(upright)
+      g.fillStyle = bg; g.strokeStyle = "#fff"; g.lineWidth = size * 0.14
+      g.beginPath(); g.roundRect(-size / 2, -size / 2, size, size, size * 0.22); g.fill(); g.stroke()
+      g.fillStyle = "#fff"; g.font = `bold ${size * 0.66}px system-ui, "Segoe UI Symbol", sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"
+      g.fillText(ch, 0, size * 0.04)
+      g.restore()
+    }
+    for (const t of TOWNS) put("fuel", t.fuel.cx, t.fuel.cz)
+    for (const S of SITES) put(S.kind, S.kind === "toll" ? S.x : S.cx, S.kind === "toll" ? S.z : S.cz)
+    g.textBaseline = "alphabetic"
+  }
 
   // Minimap.
   const mm = $("minimap"), mg = mm.getContext("2d")
   function drawMinimap(truck, gps, dest) {
-    const S = mm.width, R = S / 2, sc = R / 330 / W2M
+    const S = mm.width, R = S / 2, sc = R / 420 / W2M
     mg.clearRect(0, 0, S, S)
     mg.save()
     mg.beginPath(); mg.arc(R, R, R - 4, 0, Math.PI * 2); mg.clip()
@@ -50,7 +98,9 @@ export function createHud(world) {
     const [px, py] = toMap(truck.x, truck.z)
     mg.translate(-px, -py)
     mg.drawImage(base, 0, 0)
+    mg.drawImage(drivenLayer, 0, 0)
     if (gps) drawRoute(mg, gps, 9 / sc)
+    drawIcons(mg, 26 / sc, -(truck.heading + Math.PI))
     if (dest !== null) { const [dx, dy] = toMap(TOWNS[dest].bay.cx, TOWNS[dest].bay.cz); mg.fillStyle = "#4dff88"; mg.beginPath(); mg.arc(dx, dy, 8 / sc, 0, Math.PI * 2); mg.fill() }
     mg.font = `bold ${22 / sc}px system-ui, sans-serif`; mg.textAlign = "center"
     for (const t of TOWNS) {
@@ -76,13 +126,30 @@ export function createHud(world) {
 
   // Big map.
   const bm = $("bigmap"), bg = bm.getContext("2d")
+  const view = { zoom: 1, cx: 512, cy: 512, drag: null }
+  bm.addEventListener("wheel", (e) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, e.clientX * devicePixelRatio, e.clientY * devicePixelRatio) }, { passive: false })
+  bm.addEventListener("pointerdown", (e) => { view.drag = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; bm.setPointerCapture(e.pointerId) })
+  bm.addEventListener("pointermove", (e) => { if (!view.drag) return; const k = devicePixelRatio / view.s; view.cx = view.drag.cx - (e.clientX - view.drag.x) * k; view.cy = view.drag.cy - (e.clientY - view.drag.y) * k })
+  bm.addEventListener("pointerup", () => (view.drag = null))
+  function zoomBy(f, px, py) {
+    const W = bm.width, H = bm.height, s0 = view.s || 1
+    const mx = view.cx + (px - W / 2) / s0, my = view.cy + (py - H / 2) / s0
+    view.zoom = clamp(view.zoom * f, 1, 8)
+    const s1 = (Math.min(W, H) * 0.96 / 1024) * view.zoom
+    view.cx = mx - (px - W / 2) / s1; view.cy = my - (py - H / 2) / s1
+  }
   function drawBigMap(truck, gps, dest) {
     const W = (bm.width = innerWidth * devicePixelRatio), H = (bm.height = innerHeight * devicePixelRatio)
-    const s = Math.min(W, H) * 0.92 / 1024, ox = (W - 1024 * s) / 2, oy = (H - 1024 * s) / 2
-    bg.fillStyle = "rgba(8,12,14,0.85)"; bg.fillRect(0, 0, W, H)
+    const s = (view.s = (Math.min(W, H) * 0.96 / 1024) * view.zoom)
+    if (view.zoom <= 1.001 && !view.drag) { view.cx = 512; view.cy = 512 }
+    view.cx = clamp(view.cx, 0, 1024); view.cy = clamp(view.cy, 0, 1024)
+    const ox = W / 2 - view.cx * s, oy = H / 2 - view.cy * s
+    bg.fillStyle = "rgba(8,12,14,0.9)"; bg.fillRect(0, 0, W, H)
     bg.save(); bg.translate(ox, oy); bg.scale(s, s)
     bg.drawImage(base, 0, 0)
-    if (gps) drawRoute(bg, gps, 7)
+    bg.drawImage(drivenLayer, 0, 0)
+    if (gps) drawRoute(bg, gps, 7 / Math.sqrt(view.zoom))
+    drawIcons(bg, 24 / Math.sqrt(view.zoom))
     bg.font = "bold 24px system-ui, sans-serif"; bg.textAlign = "center"
     TOWNS.forEach((t, i) => {
       const [x, y] = toMap(t.x, t.z)
@@ -96,7 +163,7 @@ export function createHud(world) {
     bg.beginPath(); bg.moveTo(0, -20); bg.lineTo(13, 14); bg.lineTo(0, 7); bg.lineTo(-13, 14); bg.closePath(); bg.fill(); bg.stroke()
     bg.restore()
     bg.fillStyle = "#cfd8dc"; bg.font = `${16 * devicePixelRatio}px system-ui`; bg.textAlign = "center"
-    bg.fillText("M to close · blue line = your route · green ring = destination", W / 2, H - 20 * devicePixelRatio)
+    bg.fillText(`M to close · scroll or + / − to zoom, drag to move · amber = roads you've driven (${Math.round(drivenShare() * 100)}%) · blue = your route · ⛽ fuel  ⚖ weigh station  P rest area  $ toll`, W / 2, H - 20 * devicePixelRatio)
   }
 
   // Dashboard gauge.
@@ -168,6 +235,9 @@ export function createHud(world) {
     $("bigmap").classList.toggle("show", state.showMap)
     $("money").textContent = money(state.money)
     $("clock").textContent = `Day ${Math.floor(state.minutes / 1440) + 1} · ${clock(state.minutes)}`
+    const left = 11 * 60 - (state.awake || 0)
+    $("rest").innerHTML = left > 0 ? `Rest in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : `<em>Rest now</em>`
+    $("rest").classList.toggle("warn", left < 60)
     const j = state.job
     $("job").innerHTML = j
       ? `<div class="label">Delivering</div><b>${j.cargo.name}</b> → ${TOWNS[j.to].name}<br><span>${gps ? (gps.dist / 1609.34).toFixed(1) : "–"} mi left · due ${clock(j.due)}${state.minutes > j.due ? ' <em class="late">late</em>' : ""}</span>` +
@@ -175,5 +245,5 @@ export function createHud(world) {
       : `<div class="label">No cargo</div>Find a depot (blue beam) and press <kbd>${primary("board")}</kbd> in its yard`
   }
 
-  return { update, toast, prompt, showJobs, hideJobs, summary }
+  return { update, toast, prompt, showJobs, hideJobs, summary, markDriven, saveDriven, resetDriven, zoomMap: (f) => zoomBy(f, bm.width / 2, bm.height / 2) }
 }

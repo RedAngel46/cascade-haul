@@ -35,7 +35,7 @@ button.primary:hover { background: #db4d37; }
 #job .next { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(77,210,255,0.16); color: #bfefff; }
 #job em.late { color: #ff8a6a; font-style: normal; font-weight: 700; }
 
-#minimap { position: fixed; top: 18px; right: 18px; width: 220px; height: 220px; border-radius: 50%; box-shadow: 0 8px 30px rgba(0,0,0,0.45); border: 2px solid rgba(255,255,255,0.18); }
+#minimap { position: fixed; top: 18px; right: 18px; width: 300px; height: 300px; border-radius: 50%; box-shadow: 0 8px 30px rgba(0,0,0,0.45); border: 2px solid rgba(255,255,255,0.18); }
 #gauge { position: fixed; right: 18px; bottom: 18px; width: 280px; height: 150px; border-radius: 16px; background: rgba(12,18,24,0.66); border: 1px solid rgba(255,255,255,0.08); }
 
 #prompt { position: fixed; left: 50%; bottom: 34px; transform: translate(-50%, 12px); padding: 11px 18px; border-radius: 12px; background: rgba(12,18,24,0.75); border: 1px solid rgba(255,255,255,0.12); font-size: 1rem; opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; white-space: nowrap; }
@@ -209,3 +209,7 @@ button.slot.wait { outline: 2px solid #ff6a4d; background: rgba(200, 64, 44, 0.3
 .pump-card .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .pump-card button { color: #1a1d20; background: #fff; border: 1px solid #9a978f; }
 .pump-card button.primary { color: #fff; background: #1d5c8f; border-color: #1d5c8f; }
+
+#rest { color: #c5d1d8; font-size: 0.85rem; }
+#rest.warn, #rest em { color: #ffb03d; font-style: normal; font-weight: 700; }
+#bigmap { cursor: grab; }

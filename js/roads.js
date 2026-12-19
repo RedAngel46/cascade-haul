@@ -166,15 +166,16 @@ function finish(P, I, attrs = {}) {
 // --- Guardrails -------------------------------------------------------------------------------
 
 /** Steel W-beam guardrail along every stretch where the ground falls away or water is close. */
-export function guardrails(EDGES, groundAt, water, hubR, offset = ROAD_HALF + 1.5, lift = 0.24) {
+export function guardrails(EDGES, groundAt, water, hubR, offset = ROAD_HALF + 1.5, lift = 0.24, skip = null) {
   const runs = []
-  EDGES.forEach((E) => {
+  EDGES.forEach((E, e) => {
     const n = E.pts.length
     for (const side of [1, -1]) {
       const need = new Uint8Array(n)
       for (let i = 0; i < n; i++) {
         const s = E.cum[i]
         if (s < hubR + 70 || E.len - s < hubR + 70) continue
+        if (skip && skip(e, side, s)) continue
         const p = E.pts[i], q = E.pts[Math.min(i + 1, n - 1)], o = E.pts[Math.max(i - 1, 0)]
         const tx = q.x - o.x, tz = q.z - o.z, tl = Math.hypot(tx, tz), nx = (tz / tl) * side, nz = (-tx / tl) * side
         let low = 0, wet = false

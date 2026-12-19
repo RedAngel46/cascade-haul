@@ -860,7 +860,7 @@ CONIFERS = {
                   lod0=dict(sides=6, tsegs=8, count=88, segs=2, rolls=(0.15, 1.2), fill=20),
                   lod1=dict(sides=5, tsegs=4, count=26, segs=2, rolls=(0.25, 1.4), fill=0),
                   impostor_w=16.0),
-    "Hemlock": dict(height=22.0, base_r=0.45, top_r=0.035, crown0=0.20, crown_r=5.4, taper=0.85, droop=0.55, lean=2.8, seed=37,
+    "Hemlock": dict(height=22.0, base_r=0.45, top_r=0.035, crown0=0.20, crown_r=5.4, taper=0.85, droop=0.55, lean=0.0, seed=37,
                     lod0=dict(sides=6, tsegs=9, count=92, segs=2, rolls=(0.25, 1.3), fill=22),
                     lod1=dict(sides=5, tsegs=4, count=26, segs=2, rolls=(0.3, 1.45), fill=0),
                     impostor_w=10.5),

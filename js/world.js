@@ -6,7 +6,7 @@ import { createWater } from "./water.js"
 import { makeWaterNormals } from "./atmosphere.js"
 import { createForest } from "./forest.js"
 import { createGroundCover } from "./groundcover.js"
-import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT, ROAD_HALF } from "./roads.js"
+import { roadMaterial, shoulderMaterial, roadRibbon, shoulderRibbon, guardrails, roundabout, APRON_IN, RING_OUT, ROAD_HALF, EDGE_W } from "./roads.js"
 export { ROAD_HALF }
 import { surfaceMaterial, terrainMaterial, addGrime } from "./surfaces.js"
 
@@ -202,6 +202,46 @@ export function townAt(x, z, radius = 140) {
   return best
 }
 
+// --- Roadside places ------------------------------------------------------------
+// Along each highway: a truck stop, weigh station, rest area or toll plaza. Lay-bys are paved
+// rectangles beside the shoulder (u along the road, v away from it), following the road's height.
+export const SITE_SIZE = { truckstop: [48, 24], weigh: [62, 11], rest: [55, 15], toll: [0, 0] }
+export const SITE_KINDS = ["truckstop", "weigh", "rest", "toll", "rest", "toll", "truckstop", "weigh"]
+export const SITES = []
+EDGES.forEach((E, e) => {
+  const kind = SITE_KINDS[e % SITE_KINDS.length], side = e % 2 ? 1 : -1
+  const [hu, hv] = SITE_SIZE[kind]
+  let best = E.len / 2, bc = Infinity
+  for (let s = E.len * 0.3; s <= E.len * 0.7; s += 8) {
+    const a = edgePoint(e, s - hu - 10), b = edgePoint(e, s + hu + 10), m = edgePoint(e, s)
+    const bend = 1 - (a.tx * b.tx + a.tz * b.tz), climb = Math.abs(b.y - a.y) / (2 * hu + 20)
+    const nx = m.tz * side, nz = -m.tx * side, d = ROAD_HALF + hv
+    const low = natural(m.x + nx * d, m.z + nz * d) < WATER + 1 ? 1 : 0
+    const cost = bend * 4000 + climb * 60 + low * 3 + Math.abs(s / E.len - 0.5)
+    if (cost < bc) { bc = cost; best = s }
+  }
+  const m = edgePoint(e, best), nx = m.tz * side, nz = -m.tx * side
+  const S = { id: SITES.length, kind, e, s: best, side, nx, nz, ux: m.tx, uz: m.tz, hu, hv, y: m.y, x: m.x, z: m.z,
+    cx: m.x + nx * (ROAD_HALF + hv), cz: m.z + nz * (ROAD_HALF + hv) }
+  S.angle = Math.atan2(S.uz, S.ux)
+  // Site coordinates: u along the road, a away from it (a = 0 at the road's edge line + shoulder).
+  S.at = (u, a) => { const v = side * (hv - a); return { x: S.cx + S.ux * u - S.uz * v, z: S.cz + S.uz * u + S.ux * v } }
+  if (kind === "truckstop") {
+    // The truck stop sits at one end, its shop away from the road; truck parking at the other end.
+    const c = S.at(-20, hv)
+    S.station = { cx: c.x, cz: c.z, ux: S.ux * side, uz: S.uz * side, hu: 14, hv: 15 }
+    S.station.angle = Math.atan2(S.station.uz, S.station.ux)
+  }
+  if (kind === "weigh") { const c = S.at(0, 5.5); S.scale = { cx: c.x, cz: c.z, ux: S.ux, uz: S.uz, hu: 12, hv: 2.4 } }
+  SITES.push(S)
+})
+/** Height of a lay-by slab at (x, z): the road's height alongside, plus the shoulder lift. */
+export function siteY(S, x, z) { return edgePoint(S.e, S.s + (x - S.cx) * S.ux + (z - S.cz) * S.uz).y + 0.24 }
+export function siteAt(x, z, pad = 0) {
+  for (const S of SITES) if (S.hu && Math.abs(x - S.cx) < S.hu + S.hv + pad && Math.abs(z - S.cz) < S.hu + S.hv + pad && inRect(S, x, z, pad)) return S
+  return null
+}
+
 // --- Terrain heights ------------------------------------------------------------
 
 const N = SEG + 1
@@ -240,6 +280,12 @@ export const heights = new Float32Array(N * N)
         h = lerp(h, target, smooth((PAD_FLAT + PAD_EASE - out) / PAD_EASE))
       }
     }
+    for (const S of SITES) {
+      if (!S.hu) continue
+      const dx = x - S.cx, dz = z - S.cz, u = Math.abs(dx * S.ux + dz * S.uz) - S.hu, v = Math.abs(-dx * S.uz + dz * S.ux) - S.hv
+      const out = Math.hypot(Math.max(u, 0), Math.max(v, 0))
+      if (out < PAD_FLAT + PAD_EASE) h = lerp(h, siteY(S, x, z) - 0.03, smooth((PAD_FLAT + PAD_EASE - out) / PAD_EASE))
+    }
     heights[k] = h
   }
 }
@@ -261,6 +307,8 @@ export function groundAt(x, z) {
     if (inRect(t.yard, x, z)) return { y: t.y + 0.3, paved: true, src: "yard" }
     if (inRect(t.fuel, x, z)) return { y: t.y + 0.3, paved: true, src: "fuel" }
   }
+  const S = siteAt(x, z)
+  if (S) return { y: siteY(S, x, z), paved: true, src: S.kind }
   const r = nearestRoad(x, z, ROAD_HALF + 4)
   if (r && r.d < ROAD_HALF + 1.6) return { y: r.y + (r.d < ROAD_HALF ? 0.3 : 0.24), paved: true, src: r.d < ROAD_HALF ? "road" : "shoulder" }
   const h = terrainAt(x, z)
@@ -475,7 +523,8 @@ export function buildWorld(scene, opts = {}) {
     road.receiveShadow = sh.receiveShadow = true
     scene.add(road, sh)
   }
-  const rails = guardrails(EDGES, terrainAt, WATER, HUB_R)
+  const rails = guardrails(EDGES, terrainAt, WATER, HUB_R, undefined, undefined,
+    (e, side, s) => SITES.some((S) => S.e === e && Math.abs(s - S.s) < (S.hu || 40) + 25 && (S.kind === "toll" || S.side === side)))
   scene.add(rails)
 
   // Shared props.
@@ -830,6 +879,155 @@ export function buildWorld(scene, opts = {}) {
     return g
   }
 
+  // --- Roadside places: truck stops, weigh stations, rest areas, toll plazas ----------------------
+  const siteMovers = []   // toll gates and weigh-station lights, animated by updateSites
+  {
+    const paint = new THREE.MeshStandardMaterial({ color: "#f2efe4", roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+    const yellowPaint = new THREE.MeshStandardMaterial({ color: "#e8b923", roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+    const steel = new THREE.MeshStandardMaterial({ color: "#7d8287", roughness: 0.35, metalness: 0.8 })
+    const scaleMat = surfaceMaterial("concrete", { tile: 2, color: "#9d9a93", macro: 0.1, key: "scale", polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+    const wood = new THREE.MeshStandardMaterial({ color: "#7a5636", roughness: 0.85 })
+    const roofMat = new THREE.MeshStandardMaterial({ color: "#5d4636", roughness: 0.8 })
+    const wallMat = stationMats.shopWall, white = stationMats.white, glass = stationMats.glass
+    const red = new THREE.MeshStandardMaterial({ color: "#3a0a08", emissive: "#ff2a1a", emissiveIntensity: 0 })
+    const green = new THREE.MeshStandardMaterial({ color: "#0a3a12", emissive: "#2aff5a", emissiveIntensity: 0 })
+    const armMat = new THREE.MeshStandardMaterial({ map: canvasTex(256, 16, (g, w, h) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? "#d81f1f" : "#ffffff"; g.fillRect((w / 8) * i, 0, w / 8, h) } }), roughness: 0.5 })
+    // A patch of the lay-by between u0..u1 and a0..a1, bent to follow the slab's height.
+    const patchOn = (S, u0, u1, a0, a1, mat, lift = 0.005) => {
+      const nu = Math.max(1, Math.ceil((u1 - u0) / 3)), na = Math.max(1, Math.ceil((a1 - a0) / 3)), pos = [], idx = []
+      for (let j = 0; j <= na; j++) for (let i = 0; i <= nu; i++) {
+        const p = S.at(lerp(u0, u1, i / nu), lerp(a0, a1, j / na))
+        pos.push(p.x, siteY(S, p.x, p.z) + lift, p.z)
+      }
+      for (let j = 0; j < na; j++) for (let i = 0; i < nu; i++) {
+        const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1
+        idx.push(a, c, b, b, c, d)
+      }
+      const g = new THREE.BufferGeometry()
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals()
+      if (g.attributes.normal.getY(0) < 0) { g.setIndex(idx.map((v, k) => idx[k - (k % 3) + [0, 2, 1][k % 3]])); g.computeVertexNormals() }
+      const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m
+    }
+    // A prop standing on the lay-by at (u, a), turned to face along +u rotated by `turn`.
+    const place = (S, obj, u, a, turn = 0) => {
+      const p = S.at(u, a); obj.position.set(p.x, siteY(S, p.x, p.z), p.z); obj.rotation.y = -S.angle + turn; scene.add(obj); return p
+    }
+    const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; return o }
+    // Approach signs 300 m before the place, on the right of the traffic heading toward it.
+    const approachSigns = (S, lines, bg) => {
+      for (const d of [1, -1]) {
+        const p = edgePoint(S.e, S.s - d * 300), rx = -p.tz * d, rz = p.tx * d
+        const sg = roadSign(lines, bg, "#fff", 7)
+        sg.position.set(p.x + rx * (ROAD_HALF + 3), p.y, p.z + rz * (ROAD_HALF + 3)); sg.rotation.y = Math.atan2(-p.tx * d, -p.tz * d)
+        scene.add(sg)
+      }
+    }
+    // Small building: walls, roof, windows on the side facing the road.
+    const building = (w, d, h, label) => {
+      const g = new THREE.Group()
+      g.add(box(w, h, d, wallMat, 0, h / 2, 0), box(w + 0.8, 0.3, d + 0.8, roofMat, 0, h + 0.15, 0))
+      for (let x = -w / 2 + 1.2; x < w / 2 - 0.8; x += 2.2) { const win = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.1), glass); win.position.set(x + 0.4, h * 0.55, d / 2 + 0.01); g.add(win) }
+      if (label) { const sgn = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.8, 0.7), new THREE.MeshStandardMaterial({ map: signTexture([{ text: label, size: 60 }], { bg: "#1d5c8f", w: 512, h: 64 }), emissive: "#fff", emissiveIntensity: 0 })); night.push([sgn.material, 0.4]); sgn.position.set(0, h - 0.35, d / 2 + 0.02); g.add(sgn) }
+      return g
+    }
+    const stripes = (S, u0, u1, every, a0, a1) => { for (let u = u0; u <= u1 + 0.01; u += every) patchOn(S, u - 0.08, u + 0.08, a0, a1, paint, 0.02) }
+
+    for (const S of SITES) {
+      if (S.kind !== "toll") {
+        patchOn(S, -S.hu, S.hu, 0, S.hv * 2, yardMat)
+      }
+      if (S.kind === "truckstop") {
+        const T = S.station, st = buildStation()
+        const a = edgePoint(S.e, S.s - 20 * 1 - 8), b = edgePoint(S.e, S.s - 20 + 8)
+        st.position.set(T.cx, siteY(S, T.cx, T.cz), T.cz); st.rotation.order = "YXZ"; st.rotation.y = -T.angle
+        st.rotation.z = Math.atan2((b.y - a.y) * S.side, 16)
+        scene.add(st)
+        const toW = (lx, lz) => ({ x: T.cx + T.ux * lx - T.uz * lz, z: T.cz + T.uz * lx + T.ux * lz })
+        for (const lz of STATION.islands) addObstacle({ ...toW(0, lz), ux: T.ux, uz: T.uz, hu: 4.75, hv: 0.65 })
+        { const c = toW(STATION.shop.x, STATION.shop.z); addObstacle({ ...c, ux: T.ux, uz: T.uz, hu: STATION.shop.w / 2, hv: STATION.shop.d / 2 }) }
+        { const c = toW(STATION.sign.x, STATION.sign.z); addObstacle({ ...c, r: 0.6 }) }
+        stripes(S, 2, 44, 5, 22, 44)                  // truck parking, nose in
+        patchOn(S, 0, 46, 20.6, 21, yellowPaint, 0.02)
+        for (const u of [8, 24, 40]) { const p = S.at(u, 46); lampPos.push([p.x, siteY(S, p.x, p.z) - 0.3, p.z, S.angle + Math.PI / 2 * S.side]) }
+        approachSigns(S, [{ text: "TRUCK STOP", size: 56 }, { text: "FUEL · FOOD · PARKING", size: 34 }], "#1d5c8f")
+      }
+      if (S.kind === "rest") {
+        stripes(S, -40, 40, 4.5, 16, 28)
+        patchOn(S, -42, 42, 15.6, 16, yellowPaint, 0.02)
+        const wc = building(10, 6, 3.4, "REST AREA")
+        place(S, wc, 0, 24.5, S.side > 0 ? Math.PI : 0)
+        { const c = S.at(0, 24.5); addObstacle({ x: c.x, z: c.z, ux: S.ux, uz: S.uz, hu: 5.4, hv: 3.4 }) }
+        for (const u of [-30, -22, 22, 30]) {
+          const t = new THREE.Group()
+          t.add(box(2.2, 0.08, 0.8, wood, 0, 0.75, 0), box(2.2, 0.06, 0.3, wood, 0, 0.45, 0.65), box(2.2, 0.06, 0.3, wood, 0, 0.45, -0.65))
+          for (const x of [-0.9, 0.9]) t.add(box(0.08, 0.75, 1.6, wood, x, 0.38, 0))
+          place(S, t, u, 25)
+        }
+        for (const u of [-36, -12, 12, 36]) { const p = S.at(u, 29); lampPos.push([p.x, siteY(S, p.x, p.z) - 0.3, p.z, S.angle + Math.PI / 2 * S.side]) }
+        approachSigns(S, [{ text: "REST AREA", size: 60 }, { text: "1/4 MILE · TRUCK PARKING", size: 32 }], "#1f6b3a")
+      }
+      if (S.kind === "weigh") {
+        const sc = S.scale
+        patchOn(S, -sc.hu, sc.hu, 5.5 - sc.hv, 5.5 + sc.hv, scaleMat, 0.012)
+        for (const u of [-sc.hu, sc.hu]) patchOn(S, u - 0.25, u + 0.25, 5.5 - sc.hv, 5.5 + sc.hv, yellowPaint, 0.025)
+        const house = building(6, 4, 3, "SCALE")
+        place(S, house, 2, 13, S.side > 0 ? Math.PI : 0)
+        { const c = S.at(2, 13); addObstacle({ x: c.x, z: c.z, ux: S.ux, uz: S.uz, hu: 3.3, hv: 2.3 }) }
+        // Traffic light past the scale: red until you are weighed, then green.
+        const pole = new THREE.Group()
+        pole.add(box(0.15, 4, 0.15, steel, 0, 2, 0), box(0.5, 1.2, 0.4, stationMats.pumpDark, 0, 4.4, 0))
+        const rl = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), red), gl = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), green)
+        rl.position.set(0, 4.7, 0.21); gl.position.set(0, 4.15, 0.21); pole.add(rl, gl)
+        const lp = place(S, pole, 16, 9, -Math.PI / 2)
+        addObstacle({ x: lp.x, z: lp.z, r: 0.3 })
+        siteMovers.push({ S, kind: "weigh", red, green })
+        approachSigns(S, [{ text: "WEIGH STATION", size: 56 }, { text: "ALL TRUCKS MUST ENTER", size: 34 }], "#1f6b3a")
+      }
+      if (S.kind === "toll") {
+        // Plaza across the highway: a roof on posts beyond the shoulders, a booth on each shoulder
+        // and a striped arm over each direction's lanes.
+        const p = edgePoint(S.e, S.s), g = new THREE.Group()
+        const W = ROAD_HALF + 1.4
+        g.add(box(2 * W + 1, 0.6, 9, white, 0, 6.3, 0))
+        const fasc = new THREE.Mesh(new THREE.PlaneGeometry(2 * W, 1), new THREE.MeshStandardMaterial({ map: signTexture([{ text: "TOLL PLAZA · TRUCKS $6 PER AXLE", size: 44 }], { bg: "#e8b923", fg: "#1a1d20", w: 1024, h: 64 }), emissive: "#fff", emissiveIntensity: 0 }))
+        night.push([fasc.material, 0.3])
+        for (const sd of [1, -1]) { const f = fasc.clone(); f.position.set(0, 6.3, sd * 4.52); if (sd < 0) f.rotation.y = Math.PI; g.add(f) }
+        const panelP = new THREE.Mesh(new THREE.PlaneGeometry(2 * W - 1, 7).rotateX(Math.PI / 2), stationMats.panel); panelP.position.y = 5.99; g.add(panelP)
+        for (const x of [-W, W]) for (const z of [-3.6, 3.6]) g.add(box(0.5, 6, 0.5, white, x, 3, z))
+        const arms = []
+        for (const sd of [1, -1]) {
+          const bx = sd * (EDGE_W + 1.25)
+          const booth = new THREE.Group()
+          booth.add(box(1.6, 2.6, 3, white, 0, 1.3, 0), box(1.8, 0.2, 3.2, stationMats.pumpDark, 0, 2.7, 0))
+          for (const z of [-0.8, 0.8]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1), glass); w.position.set(-sd * 0.81, 1.6, z); w.rotation.y = -sd * Math.PI / 2; booth.add(w) }
+          booth.position.set(bx, 0, 0); g.add(booth)
+          // Arm over this direction's lanes (traffic keeps right, so it sits on the approach side).
+          const pivot = new THREE.Group(); pivot.position.set(sd * (EDGE_W + 0.35), 1.05, -sd * 1.9)
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(EDGE_W - 0.2, 0.12, 0.12), armMat); arm.position.x = -sd * (EDGE_W - 0.2) / 2; pivot.add(arm)
+          g.add(pivot); arms.push({ pivot, sd, lift: 0 })
+        }
+        g.position.set(p.x, p.y + 0.3, p.z); g.rotation.y = Math.atan2(p.tx, p.tz)
+        scene.add(g)
+        // Booth and post obstacles (in world space: x across the road, z along it).
+        const ax = -p.tz, az = p.tx   // across the road
+        for (const x of [-(EDGE_W + 1.25), EDGE_W + 1.25]) addObstacle({ x: p.x + ax * x, z: p.z + az * x, ux: ax, uz: az, hu: 0.85, hv: 1.6 })
+        for (const x of [-W, W]) for (const z of [-3.6, 3.6]) addObstacle({ x: p.x + ax * x + p.tx * z, z: p.z + az * x + p.tz * z, r: 0.35 })
+        siteMovers.push({ S, kind: "toll", arms, p })
+        approachSigns(S, [{ text: "TOLL PLAZA", size: 60 }, { text: "1/4 MILE · PAY AHEAD", size: 34 }], "#b8862a")
+      }
+    }
+  }
+  /** Lift the toll arms for anything close (the player pays as they pass) and light the scale. */
+  function updateSites(dt, x, z, others, weighed, minutes) {
+    const open = (minutes % 1440) >= 360 && (minutes % 1440) < 1320
+    for (const M of siteMovers) {
+      if (M.kind === "weigh") { const ok = weighed(M.S.id); M.red.emissiveIntensity = open && !ok ? 3 : 0.2; M.green.emissiveIntensity = open && ok ? 3 : 0.2; continue }
+      const near = (px, pz) => Math.hypot(px - M.p.x, pz - M.p.z) < 45
+      const lift = near(x, z) || others.some((c) => near(c.x, c.z))
+      for (const A of M.arms) { A.lift = clamp(A.lift + (lift ? 1.5 : -0.8) * dt, 0, 1); A.pivot.rotation.z = -A.sd * A.lift * 1.45 }
+    }
+  }
+
   // Lamp posts (instanced).
   const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.14, 7, 6).translate(0, 3.5, 0), darkMat, lampPos.length)
   const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.25, 1.4).translate(0, 7, -0.6), bulbMat, lampPos.length)
@@ -870,6 +1068,7 @@ export function buildWorld(scene, opts = {}) {
     const slope = Math.hypot(terrainAt(x + 3, z) - terrainAt(x - 3, z), terrainAt(x, z + 3) - terrainAt(x, z - 3)) / 6
     if (slope > 0.85) continue
     if (TOWNS.some((t) => Math.hypot(x - t.x, z - t.z) < 160)) continue
+    if (siteAt(x, z, 10)) continue
     const r = nearestRoad(x, z, 40)
     if (r && r.d < ROAD_HALF + 8) continue
     const wet = h < WATER + 9, roadside = r && r.d < ROAD_HALF + 26, pick = tr()
@@ -895,7 +1094,7 @@ export function buildWorld(scene, opts = {}) {
       if (d < ROAD_HALF + 2.2) return null
       const town = Math.min(...TOWNS.map((t) => Math.hypot(x - t.x, z - t.z)))
       if (town < HUB_R + 8) return null
-      if (blockedAt(x, z, 0.6)) return null
+      if (blockedAt(x, z, 0.6) || siteAt(x, z, 2)) return null
       const slope = Math.hypot(terrainAt(x + 2, z) - terrainAt(x - 2, z), terrainAt(x, z + 2) - terrainAt(x, z - 2)) / 4
       return { h, d, town, slope, wood: smooth((fbm(x * 0.004 + 50, z * 0.004) - 0.36) * 5) }
     }
@@ -979,7 +1178,7 @@ export function buildWorld(scene, opts = {}) {
   }
 
   return {
-    terrain, colors: col, beacons, blockedAt, water, forest, groundCover, rails,
+    terrain, colors: col, beacons, blockedAt, water, forest, groundCover, rails, updateSites,
     setNight(f) { for (const [m, max, min = 0] of night) m.emissiveIntensity = lerp(min, max, f) },
   }
 }
