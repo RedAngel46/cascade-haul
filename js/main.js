@@ -22,6 +22,7 @@ const CAB_PRESETS = [
 ]
 import { createHud, money, clock } from "./hud.js"
 import { createClouds, createHorizonSampler, fogParams, fogSunDir, fogSunColor } from "./atmosphere.js"
+import { PHOTO_SPOTS, loadChallenges, storeChallenges, goals } from "./challenges.js"
 import { loadGarage, defaultGarage, storeGarage, createGarageScreen } from "./garage.js"
 import { ACTIONS, loadBinds, resetBinds, held, hit, label, primary, codes, setSlot } from "./binds.js"
 
@@ -321,6 +322,7 @@ addEventListener("keydown", (e) => {
   if (e.repeat) return
   keys.add(e.code)
   if (state.mode === "title") return
+  if (state.mode === "tour") { if (e.code === "Escape" || hit("tour", e.code)) endTour(); return }
   if (state.mode === "fuel") { if (e.code === "Escape") closePump(); return }
   if (state.mode === "garage") { if (e.code === "Escape" || hit("garage", e.code)) $("garage").querySelector('[data-act="close"]')?.click(); return }
   if (state.mode === "jobs") {
@@ -334,6 +336,8 @@ addEventListener("keydown", (e) => {
   if (hit("map", e.code)) state.showMap = !state.showMap
   if (state.showMap && (e.code === "Equal" || e.code === "NumpadAdd")) hud.zoomMap(1.25)
   if (state.showMap && (e.code === "Minus" || e.code === "NumpadSubtract")) hud.zoomMap(0.8)
+  if (hit("photo", e.code)) takePhoto()
+  if (hit("tour", e.code)) startTour()
   if (hit("garage", e.code)) { const c = context(); if (c.atHome && c.slow) openGarage("drive"); else hud.toast(c.atHome ? "Stop the truck first" : `Your garage is in ${TOWNS[state.home ?? 0].name}`, 1600) }
   if (hit("horn", e.code)) audio.horn(true)
   if (e.code === "KeyT") $("tele").hidden = !$("tele").hidden   // vehicle-dynamics telemetry
@@ -455,6 +459,7 @@ function prompts(c) {
   else if (c.atDest && c.inYard) p.push("Park the trailer in the green bay")
   else if (c.inYard && !state.job) p.push(k("board", "Freight board"))
   if (c.atHome) p.push(k("garage", "Your garage"))
+  if (c.slow && (c.site || c.ti >= 0 || PHOTO_SPOTS.some((q) => q.e !== undefined && Math.hypot(truck.x - q.x, truck.z - q.z) < 80))) p.push(k("tour", "Video tour"))
   if (c.site && (c.site.kind === "rest" || c.site.kind === "truckstop")) p.push(c.slow ? k("board", "Sleep (8 h)") : "Stop to rest")
   if (c.atPump && truck.fuel < TANK - 1) p.push(k("fuel", `Pump ${c.pumpNo} · fill up`))
   else if (c.atStation && truck.fuel < TANK - 1) p.push("Pull up beside a pump")
@@ -566,6 +571,10 @@ function roadsideTick() {
     roadPrev = { e: r.e, s: r.s }
   } else if (!r) roadPrev = null
   hud.markDriven(truck.x, truck.z)
+  placeTick()
+  if (c.site && c.slow && (c.site.kind === "rest" || c.site.kind === "truckstop") && !ch.visited[c.site.id]) { ch.visited[c.site.id] = 1; storeChallenges(ch) }
+  goalTimer -= 1
+  if (goalTimer <= 0) { goalTimer = 120; checkGoals() }
 }
 function fatigueTick(dtMin) {
   state.awake = (state.awake || 0) + dtMin
@@ -574,6 +583,181 @@ function fatigueTick(dtMin) {
   if (over > 0 && (state.tiredWarned || 0) < 2) { state.tiredWarned = 2; hud.toast("You've driven 11 hours. Rest now, or risk a fine", 4500) }
   if (over > 60 && Math.floor(over / 60) > (state.tiredFined || 0)) { state.tiredFined = Math.floor(over / 60); state.money -= TIRED_FINE; save(); hud.toast(`Driving too tired: ${money(TIRED_FINE)} fine`, 3500) }
   if (over <= 0) state.tiredFined = 0
+}
+
+// --- Photos and challenges ------------------------------------------------------------------------
+const ch = loadChallenges()
+let pendingPhoto = null, goalTimer = 60
+hud.setPhotoSpots(PHOTO_SPOTS, (id) => !!ch.photos[id])
+// Brown "scenic view" signs with a camera at the roadside spots.
+{
+  const tex = new THREE.CanvasTexture((() => { const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d")
+    g.fillStyle = "#6b4226"; g.fillRect(0, 0, 128, 128); g.strokeStyle = "#fff"; g.lineWidth = 6; g.strokeRect(6, 6, 116, 116)
+    g.fillStyle = "#fff"; g.fillRect(28, 46, 72, 46); g.fillRect(48, 36, 30, 12); g.fillStyle = "#6b4226"; g.beginPath(); g.arc(64, 69, 15, 0, 7); g.fill()
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(64, 69, 9, 0, 7); g.fill(); return c })())
+  tex.colorSpace = THREE.SRGBColorSpace
+  const board = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }), pole = new THREE.MeshStandardMaterial({ color: "#5d6266", metalness: 0.6, roughness: 0.5 })
+  for (const p of PHOTO_SPOTS) {
+    if (p.e === undefined) continue
+    const g = new THREE.Group(), b = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), board), back = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), pole)
+    b.position.y = back.position.y = 2.6; back.rotation.y = Math.PI
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 6), pole); post.position.y = 1.3
+    g.add(b, back, post); g.position.set(p.x, groundAt(p.x, p.z).y, p.z); g.lookAt(p.x - (p.lx - p.x), g.position.y, p.z - (p.lz - p.z))
+    scene.add(g)
+  }
+}
+const camDir = new THREE.Vector3()
+function takePhoto() {
+  if (state.mode !== "drive") return
+  camera.getWorldDirection(camDir)
+  const here = PHOTO_SPOTS.filter((p) => Math.hypot(truck.x - p.x, truck.z - p.z) < p.radius)
+  if (!here.length) { pendingPhoto = { free: true }; return }
+  if (Math.abs(truck.speed) > 0.7) return hud.toast("Stop the truck to take the photo", 1600)
+  const p = here.find((q) => { const dx = q.lx - camera.position.x, dz = q.lz - camera.position.z, l = Math.hypot(dx, dz) || 1; return (camDir.x * dx + camDir.z * dz) / (Math.hypot(camDir.x, camDir.z) * l) > 0.8 })
+  if (!p) return hud.toast(`${here[0].hint}. Turn the camera (C, or drag with the mouse) to face it.`, 3200)
+  pendingPhoto = p
+}
+function capturePhoto() {
+  const p = pendingPhoto; pendingPhoto = null
+  const src = renderer.domElement, c = document.createElement("canvas"); c.width = 480; c.height = 270
+  const k = Math.max(270 / src.height, 480 / src.width), w = src.width * k, h = src.height * k
+  c.getContext("2d").drawImage(src, (480 - w) / 2, (270 - h) / 2, w, h)
+  const url = c.toDataURL("image/jpeg", 0.72)
+  $("flash").classList.add("on"); requestAnimationFrame(() => requestAnimationFrame(() => $("flash").classList.remove("on")))
+  audio.chime([1200, 900], 0.08)
+  if (p.free) return hud.toast("Snap! No photo spot here: look for 📷 on the map (M)", 2600)
+  const first = !ch.photos[p.id]
+  ch.photos[p.id] = url; storeChallenges(ch)
+  const n = PHOTO_SPOTS.filter((q) => ch.photos[q.id]).length
+  hud.toast(first ? `📷 ${p.name}: added to your album (${n} of ${PHOTO_SPOTS.length})` : `📷 ${p.name}: new photo saved`, 3200)
+  checkGoals()
+}
+function checkGoals() {
+  for (const [key, title, prog, , reward] of goals(ch, { driven: hud.drivenShare(), deliveries: state.deliveries, discovered: discoveredShare() })) {
+    if (prog >= 1 && !ch.claimed[key]) { ch.claimed[key] = 1; state.money += reward; storeChallenges(ch); save(); audio.chime([660, 880, 1100], 0.15); banner(title.startsWith("Achievement") ? "Achievement unlocked" : "Challenge done", title.replace(/^Achievement · /, ""), `+${money(reward)}`) }
+  }
+}
+// Places: entering a town or roadside place shows its name on screen; the first time it counts as discovered.
+const PLACE_NAMES = { truckstop: "Truck stop", weigh: "Weigh station", rest: "Rest area", toll: "Toll plaza" }
+let placeNow = null
+const discoveredShare = () => { const all = TOWNS.length + SITES.length; let n = 0; TOWNS.forEach((_, i) => ch.visited["t" + i] && n++); SITES.forEach((S) => ch.visited["s" + S.id] && n++); return n / all }
+function banner(kicker, title, sub) {
+  const el = $("placeBanner")
+  el.innerHTML = `<small>${kicker}</small><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}`
+  el.classList.remove("show"); void el.offsetWidth; el.classList.add("show")
+  clearTimeout(banner.t); banner.t = setTimeout(() => el.classList.remove("show"), 4200)
+}
+function placeTick() {
+  const ti = townAt(truck.x, truck.z, 150)
+  const S = ti < 0 && SITES.find((q) => Math.hypot(truck.x - (q.cx ?? q.x), truck.z - (q.cz ?? q.z)) < (q.hu || 25) + 15)
+  const key = ti >= 0 ? "t" + ti : S ? "s" + S.id : null
+  if (key === placeNow) return
+  placeNow = key
+  if (!key) return
+  const first = !ch.visited[key]
+  ch.visited[key] = 1; storeChallenges(ch)
+  if (ti >= 0) { const t = TOWNS[ti]; banner(first ? "New place discovered" : "Welcome to", t.name, t.state || "") }
+  else { const E = EDGES[S.e]; banner(first ? "New place discovered" : PLACE_NAMES[S.kind], PLACE_NAMES[S.kind], `between ${TOWNS[E.a].name} and ${TOWNS[E.b].name}`) }
+  if (first) checkGoals()
+}
+function openChallenges() {
+  const list = goals(ch, { driven: hud.drivenShare(), deliveries: state.deliveries, discovered: discoveredShare() })
+  $("challenges").innerHTML = `<div class="card ch-card">
+    <div class="ghead"><div><div class="brand small-brand">Challenges</div><p class="tag">Photos are free: stop at a spot, face it and press <kbd>${primary("photo")}</kbd>. Collect enough and you earn an achievement. Each reward is paid once.</p></div><button class="ghost" data-close>Close</button></div>
+    <div class="ch-goals">${list.map(([key, title, prog, text, reward]) => `<div class="ch-goal${ch.claimed[key] ? " done" : ""}"><b>${title}</b><div class="ch-bar"><i style="width:${Math.round(prog * 100)}%"></i></div>${text} · ${ch.claimed[key] ? "paid ✓" : money(reward)}</div>`).join("")}</div>
+    <div class="label">Photo album</div>
+    <div class="ch-photos">${PHOTO_SPOTS.map((p) => `<div class="ch-photo">${ch.photos[p.id] && ch.photos[p.id] !== "taken" ? `<img src="${ch.photos[p.id]}" alt="">` : `<div class="ph">📷</div>`}<p><b>${p.name}</b>${ch.photos[p.id] ? "Taken ✓" : p.hint}</p></div>`).join("")}</div></div>`
+  $("challenges").hidden = false
+  $("challenges").querySelector("[data-close]").onclick = () => ($("challenges").hidden = true)
+}
+$("btnChallenges").onclick = (e) => { e.stopPropagation(); openChallenges() }
+
+// --- Video tours ----------------------------------------------------------------------------------
+// Stopped near a town square, photo spot or roadside place, press V: the camera rises, circles the
+// place once with captions, zooms in on a few sights, then flies back to your parked truck.
+let tour = null
+const tv1 = new THREE.Vector3(), tv2 = new THREE.Vector3()
+function placeHere() {
+  const x = truck.x, z = truck.z, ti = townAt(x, z, 200)
+  const near = (S) => Math.hypot(x - (S.cx ?? S.x), z - (S.cz ?? S.z)) < (S.hu || 30) + 90
+  const S = SITES.find(near)
+  const gy = (px, pz) => groundAt(px, pz).y
+  const P = (px, pz, up = 0) => ({ x: px, y: gy(px, pz) + up, z: pz })
+  if (S) {
+    const c = S.kind === "toll" ? { x: S.x, z: S.z } : { x: S.cx, z: S.cz }, A = TOWNS[EDGES[S.e].a].name, B = TOWNS[EDGES[S.e].b].name
+    const info = {
+      truckstop: ["Truck stop", `Highway truck stop between ${A} and ${B}`, `Diesel at $3.80 a gallon at four pumps, a shop, and parking for trucks overnight. Press E to sleep here.`],
+      weigh: ["Weigh station", `Weigh station between ${A} and ${B}`, "Open from 06:00 to 22:00. Every truck must roll slowly over the scale; skipping it costs a $250 fine."],
+      rest: ["Rest area", `Rest area between ${A} and ${B}`, "Toilets, picnic tables and truck parking. After 11 hours behind the wheel, sleep here with E."],
+      toll: ["Toll plaza", `Toll plaza between ${A} and ${B}`, "Trucks pay $6 per axle as they pass: $18 without a trailer, $30 with one. The gates lift by themselves."],
+    }[S.kind]
+    const sights = S.kind === "truckstop" ? [[P(S.station.cx, S.station.cz, 3), "The pumps", "Pull up beside a pump and press F to fill up and pay."], [P(...Object.values(S.at(30, S.hv + 12)), 1), "Truck parking", "Nose in between the lines and rest."]]
+      : S.kind === "weigh" ? [[P(S.scale.cx, S.scale.cz, 1), "The scale", "Drive across slowly to be weighed: under 80,000 lb is legal."]]
+      : S.kind === "rest" ? [[P(...Object.values(S.at(0, 24.5)), 2), "Rest rooms", "Open day and night."]]
+      : [[P(c.x, c.z, 2), "The booths", "Booths on both shoulders, a gate over each direction."]]
+    return { c: P(c.x, c.z), r: S.kind === "toll" ? 45 : S.hu + 25, kicker: info[0], title: info[1], text: info[2], sights }
+  }
+  const spot = PHOTO_SPOTS.find((p) => p.e !== undefined && Math.hypot(x - p.x, z - p.z) < 80)
+  if (spot) {
+    const look = P(spot.lx, spot.lz)
+    return { c: P((spot.x + spot.lx) / 2, (spot.z + spot.lz) / 2), r: 90, kicker: "Scenic view", title: spot.name, text: "One of the photo spots: stop by the camera sign, face the view and press K for your album.",
+      sights: [[P(spot.lx, spot.lz, 2), "The view", spot.hint + "."], [P(spot.x, spot.z, 2), "Camera sign", "Brown signs with a camera mark every photo spot."]] , look }
+  }
+  if (ti >= 0) {
+    const t = TOWNS[ti], others = TOWNS.map((o, i) => [o, DIST[ti][i]]).filter(([, d]) => d > 0 && d < Infinity).sort((a, b) => a[1] - b[1]).slice(0, 2)
+    return { c: P(t.x, t.z), r: 120, kicker: t.state || "Town", title: t.name, text: `Depot: ${t.depot.replace(/\.$/, "")}. Nearest towns: ${others.map(([o, d]) => `${o.name} ${(d / 1609).toFixed(1)} mi`).join(", ")}.`,
+      sights: [[P(t.x, t.z, 6), "The Christmas tree", "Lit every night on the town square. A photo spot."], [P(t.bay.cx, t.bay.cz, 3), t.depot, "Back your trailer into the yellow bay to deliver."], [P(t.fuel.cx, t.fuel.cz, 3), "Fuel station", "Four diesel pumps under the canopy, open 24 hours."]] }
+  }
+  return null
+}
+function startTour() {
+  if (state.mode !== "drive") return
+  if (Math.abs(truck.speed) > 0.7) return hud.toast("Stop the truck for the video tour", 1600)
+  const pl = placeHere()
+  if (!pl) return hud.toast("No tour here: try a town square, photo spot, truck stop, rest area, weigh station or toll plaza", 3000)
+  const start = { pos: camera.position.clone(), look: camera.getWorldDirection(tv1).clone().multiplyScalar(20).add(camera.position) }
+  const C = new THREE.Vector3(pl.c.x, pl.c.y, pl.c.z), R = pl.r, H = Math.max(22, R * 0.45)
+  const a0 = Math.atan2(camera.position.x - C.x, camera.position.z - C.z)
+  const orbitAt = (a) => new THREE.Vector3(C.x + Math.sin(a) * R, C.y + H, C.z + Math.cos(a) * R)
+  // Segments: [duration, from pos, to pos (or orbit), from look, to look, caption]
+  const seg = []
+  seg.push({ d: 3, p0: start.pos, p1: orbitAt(a0), l0: start.look, l1: C })
+  seg.push({ d: 14, orbit: [a0, a0 + Math.PI * 2], l0: C, l1: C, cap: [pl.kicker, pl.title, pl.text] })
+  let prevP = orbitAt(a0), prevL = C
+  for (const [s, title, text] of pl.sights) {
+    const S = new THREE.Vector3(s.x, s.y, s.z), dir = new THREE.Vector3(S.x - C.x, 0, S.z - C.z)
+    if (dir.lengthSq() < 1) dir.set(Math.sin(a0), 0, Math.cos(a0))
+    dir.normalize()
+    const close = S.clone().addScaledVector(dir, 16).add(new THREE.Vector3(0, 6, 0))
+    seg.push({ d: 2.5, p0: prevP, p1: close, l0: prevL, l1: S })
+    seg.push({ d: 3.5, p0: close, p1: close.clone().addScaledVector(dir, -5).add(new THREE.Vector3(0, -1.5, 0)), l0: S, l1: S, cap: [pl.kicker, title, text] })
+    prevP = close; prevL = S
+  }
+  const back = new THREE.Vector3(truck.x - Math.sin(truck.heading) * 16, truck.y + 5, truck.z - Math.cos(truck.heading) * 16)
+  seg.push({ d: 3, p0: prevP, p1: back, l0: prevL, l1: new THREE.Vector3(truck.x, truck.y + 1.5, truck.z), cap: ["Back on the road", "Your truck", "Parked where you left it."] })
+  tour = { seg, i: 0, t: 0, orbitAt, cap: null }
+  state.mode = "tour"; keys.clear()
+  $("tour").hidden = false; $("hud").hidden = true
+}
+function tourCamera(dt) {
+  const T = tour, S = T.seg[T.i]
+  T.t += dt
+  const k = Math.min(1, T.t / S.d), e = k * k * (3 - 2 * k)
+  if (S.orbit) camera.position.copy(T.orbitAt(S.orbit[0] + (S.orbit[1] - S.orbit[0]) * k))
+  else camera.position.lerpVectors(S.p0, S.p1, e)
+  tv2.lerpVectors(S.l0, S.l1, e); camera.lookAt(tv2)
+  const capKey = S.cap ? S.cap.join("|") : ""
+  if (capKey !== T.cap) {
+    T.cap = capKey
+    const el = $("tour").querySelector(".tcap")
+    el.classList.remove("show")
+    if (S.cap) { el.querySelector("small").textContent = S.cap[0]; el.querySelector("b").textContent = S.cap[1]; el.querySelector("p").textContent = S.cap[2]; requestAnimationFrame(() => el.classList.add("show")) }
+  }
+  if (k >= 1) { T.i++; T.t = 0; if (T.i >= T.seg.length) endTour() }
+}
+function endTour() {
+  tour = null; state.mode = "drive"; state.snapCam = true; keys.clear()
+  $("tour").hidden = true; $("tour").querySelector(".tcap").classList.remove("show"); $("hud").hidden = false
 }
 
 // --- Menus --------------------------------------------------------------------------------
@@ -714,7 +898,7 @@ $("btnHomeBack").onclick = () => { $("homePick").hidden = true }
 $("btnHomeGo").onclick = async () => {
   if ((session || hasSave()) && !(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
-  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven()
+  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven(); Object.assign(ch, { photos: {}, claimed: {}, visited: {} }); storeChallenges(ch)
   const region = regionFor(usPick), same = region.every((r, k) => r.name === TOWNS[k].name)
   if (!same) {
     // Another part of the country: save the choice and rebuild the world around it.
@@ -812,7 +996,7 @@ function renderControlList() {
 $("btnReset").onclick = async () => {
   if (!(await askConfirm(RESET_Q))) return
   try { localStorage.removeItem(SAVE_KEY) } catch { /* ignore */ }
-  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven()
+  Object.assign(garage, defaultGarage(TRUCKS, pick.id)); storeGarage(garage); hud.resetDriven(); Object.assign(ch, { photos: {}, claimed: {}, visited: {} }); storeChallenges(ch)
   $("pause").hidden = true
   startGame(false)
 }
@@ -940,6 +1124,7 @@ function updateCamera(dt, time) {
     camera.lookAt(cx + rx * 3.6, t.y + 1.9, cz + rz * 3.6)
     return
   }
+  if (state.mode === "tour" && tour) { tourCamera(dt); return }
   if (!dragging && performance.now() - lastDrag > 1800) { orbitYaw *= Math.exp(-dt * 1.2); orbitPitch *= Math.exp(-dt * 1.2) }
   if (state.cam === 0) {
     if (state.snapCam) { camYaw = t.heading; state.snapCam = false }
@@ -1064,6 +1249,7 @@ C_eff ${((T.Ceff ?? 0) / 1000).toFixed(0)} kN/rad` + groundTele()
   world.groundCover.update(camera.position, time)
   world.water.uniforms.time.value = time
   composer.render()
+  if (pendingPhoto) capturePhoto()
 }
 renderer.setAnimationLoop(frame)
 
@@ -1076,7 +1262,7 @@ addEventListener("resize", () => {
 Promise.allSettled([view.ready, world.forest.ready, world.groundCover.ready]).then(() => { $("loading").hidden = true; pendingStart() })
 
 // Hooks for the automated smoke test (tests/smoke.mjs).
-window.__haul = { SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
+window.__haul = { tourStep: (dt) => tour && tourCamera(dt), SOFTWARE, world, state, get truck() { return truck }, TOWNS, route, makeJobs, acceptJob, deliver, context, moveTo, groundAt, traffic, startGame,
   setTrailer, CARGO, camera, scene, get view() { return view },
   drive(seconds, inp, blocked, hz = 60) { for (let i = 0; i < Math.round(seconds * hz); i++) stepTruck(truck, { throttle: 0, reverse: 0, steer: 0, handbrake: false, ...inp }, 1 / hz, blocked === undefined ? world.blockedAt : blocked) },
   /** Hold the chase camera at an angle (for screenshots and tests). */

@@ -4,10 +4,10 @@
 
 export const GARAGE_KEY = "cascade-haul-garage-v1"
 export const GARAGE = { start: 3, max: 5, expandPrice: 5000, truckPrice: 6000, sellBack: 0.5 }
-const IMG = { aero: "images/truck-aero.jpg", longhood: "images/truck-longhood.jpg" }
+const IMG = { aero: "images/truck-aero.jpg", longhood: "images/truck-longhood.jpg", longnose: "images/truck-longnose.jpg" }
 
 export function defaultGarage(TRUCKS, pickId) {
-  const trucks = TRUCKS.map((t) => ({ id: t.id, paint: t.paint, fuel: null, damage: 0, odo: 0 }))
+  const trucks = TRUCKS.slice(0, GARAGE.start).map((t) => ({ id: t.id, paint: t.paint, fuel: null, damage: 0, odo: 0 }))
   return { spaces: GARAGE.start, trucks, driving: Math.max(0, trucks.findIndex((t) => t.id === pickId)) }
 }
 export function loadGarage(TRUCKS, pickId) {

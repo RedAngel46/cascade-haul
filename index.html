@@ -30,6 +30,7 @@
         <button id="btnTowMenu" class="mi" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16h11V8H3zM14 11h4l3 3v2h-7zM6 19a1.8 1.8 0 1 0 0-.1M17 19a1.8 1.8 0 1 0 0-.1M14 5l5-2"/></svg><span>Tow to nearest depot ($400)</span></button>
         <div class="sep"></div>
         <button id="btnQuick" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span>Quick job</span></button>
+        <button id="btnChallenges" class="mi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Challenges &amp; photos</span></button>
         <button id="btnBoard" class="mi "><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span>Freight board</span></button>
         <div class="sep"></div>
         <button id="btnGarage" class="mi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 4l9 6v10H3z"/><path d="M7 20v-7h10v7M7 16h10"/></svg><span>Garage &amp; trucks</span><i>›</i></button>
@@ -70,6 +71,10 @@
 
     <div id="garage" class="overlay" hidden></div>
     <div id="fuelUI" class="overlay pump-overlay" hidden></div>
+    <div id="challenges" class="overlay" hidden></div>
+    <div id="flash"></div>
+    <div id="placeBanner"></div>
+    <div id="tour" hidden><div class="bar top"></div><div class="bar bottom"></div><div class="tcap"><small></small><b></b><p></p></div><div class="tskip">Esc to skip</div></div>
     <div id="confirmBox" class="overlay" hidden>
       <div class="confirm-card"><p id="confirmText"></p><div class="buttons"><button id="btnConfirmYes" class="primary">Yes, start over</button><button id="btnConfirmNo">Cancel</button></div></div>
     </div>

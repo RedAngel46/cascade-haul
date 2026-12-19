@@ -34,6 +34,9 @@ export const TRUCKS = [
     scale: 1.08, wb: 5.13, wheelR: 0.524, front: 6.22, half: 1.3, beam: [0.95, 0.78, 6.3], eye: [0.45, 2.38, 3.83], paint: "#9c1016",
     roles: { body: "paint", chrome: "chrome", silver: "rim", glass: "glass", d_glass: "glass", o_glass: "glass", black_m: "dark" }, head: [],
     materials: {} },
+  { id: "longnose", name: "Classic Long-Nose", blurb: "1970s long nose, twin chrome stacks · 5.2 m wheelbase", url: "models/source/kenworth-w900-1974/w900.glb",
+    scale: 1, wb: 5.22, wheelR: 0.53, front: 5.99, half: 1.3, beam: [0.87, 0.89, 5.95], eye: [0.42, 2.32, 3.2], paint: "#f1f1ee",
+    roles: {}, head: ["lamp"], materials: {} },
 ]
 export const PAINTS = ["#c4c9cf", "#9c1016", "#14315e", "#1d4a2c", "#101214", "#f1f1ee", "#c98a12", "#5a2a9a"]
 export const truckSpec = (id) => TRUCKS.find((t) => t.id === id) || TRUCKS[0]
@@ -596,7 +599,7 @@ export function createTruckView(spec = TRUCKS[0], color = spec.paint) {
         // Some panels of the downloaded model face inward, so keep its double-sided setting.
         if (own) { if (o.material.side === THREE.DoubleSide) own.side = THREE.DoubleSide; o.material = own }
         else patchMaterial(o.material, { root })   // the model's own finish, still visible in the debug views
-        if (o.name.startsWith("Head") || spec.head.includes(o.material.name)) o.material = headMat
+        if (/^Head(L|R|light|lamp)?\d*$/i.test(o.name) || spec.head.includes(o.material.name)) o.material = headMat
         if (o.name.startsWith("Tail")) o.material = tailMat
       }
       // The cab camera sits behind this glass; its sky reflection would wash out the whole view.
